@@ -41,6 +41,13 @@ def test_accions_boas_soben(pos):
 
 
 @pytest.mark.parametrize("pos", POS)
+def test_un_erro_non_tapa_o_partido(pos):
+    """Un penalti cometido baixa a nota, pero non a manda ao fondo (v3.1)."""
+    assert 1.0 < full(pos) - full(pos, penC=1) < 2.5
+    assert full(pos, asi=1, xa=0.3, penC=1) > 4.0
+
+
+@pytest.mark.parametrize("pos", POS)
 def test_accions_malas_baixan(pos):
     b = full(pos)
     assert full(pos, pTo=39, prT=21) < b                      # un pase fallado máis
@@ -97,6 +104,7 @@ def test_tempada():
     assert t["provisional"] and t["nota"] < 5.5               # un bo cuarto de hora non fai unha tempada
     t = o.tempada([{"orating": 7.0, "mins": 90, "achega": 0.3}] * 12)
     assert not t["provisional"] and t["nota"] > 6.6
+    assert t["marxe"] < o.tempada([{"orating": 7.0, "mins": 90, "achega": 0.3}] * 4)["marxe"]
     assert o.tempada([])["nota"] is None
 
 
@@ -106,6 +114,12 @@ def test_parse():
     mt = o.parse_completo(raw)[0]
     p = mt["players"][0]
     assert mt["jornada"] == 4 and p["duels_tot"] == 10 and p["pass_ok"] == 30 and 0 < p["oRating"] < 10
+    assert mt["team"] is None                                  # extracto vello: só UDO
+    liga = json.dumps({"fmt": "orating3", "matches": [{"j": 4, "e": 99, "t": "Mirandés", "h": "A", "a": "Mirandés",
+        "players": [{"i": 7, "n": "X", "p": "M", "m": 90, "s": BASE}]}]})
+    m2 = o.parse_completo(liga)[0]
+    assert (m2["team"], m2["event_id"], m2["players"][0]["id"]) == ("Mirandés", 99, 7)
+    assert m2["players"][0]["oRating"] == p["oRating"]
     with pytest.raises(ValueError):
         o.parse_completo(raw[:-20])
     assert o.parse_lineup("Fulano\t0\t1\t30/38 (79%)\t10 (5)\t2 (1)\t1 (1)\t90'\tM")[0]["assists"] == 1
