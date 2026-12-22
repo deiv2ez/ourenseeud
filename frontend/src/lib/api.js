@@ -98,6 +98,12 @@ api.adminSetStats = (token, jornada, entries) =>
     body: JSON.stringify({ jornada, entries }),
   }).then((r) => { if (!r.ok) throw new Error("stats"); return r.json(); });
 
+api.teamPlayers = (slug) => get(`/api/team/${slug}/players`);
+api.teamPlayer = (slug, key) => get(`/api/team/${slug}/player/${encodeURIComponent(key)}`);
+api.adminRatingsStatus = (token) =>
+  fetch(`${BASE}/api/admin/ratings-status`, { headers: { Authorization: `Bearer ${token}` } })
+    .then((r) => { if (!r.ok) throw new Error("status"); return r.json(); });
+
 api.adminSetRatings = (token, jornada, raw) =>
   fetch(`${BASE}/api/admin/ratings`, {
     method: "POST",

@@ -1,8 +1,9 @@
 /* Script que se pega na consola do navegador en sofascore.com. Le as estatísticas por
-   xogador de TODOS os partidos xogados pola UD Ourense e amosa o extracto para copiar.
-   Vai como texto (non se executa na app): o panel só o copia ao portapapeis. */
-export const EXTRACTOR = String.raw`(async () => {
-  const TORNEO = 17073, TEMPADA = 97382, GRUPO = /Group 1/, EQUIPO = /Unión Deportiva Ourense|UD Ourense/;
+   xogador dos dous equipos de cada partido rematado do Grupo 1 que AÍNDA NON está cargado
+   e amosa o extracto para copiar ou descargar. Vai como texto (non se executa na app). */
+const PLANTILLA = String.raw`(async () => {
+  const TORNEO = 17073, TEMPADA = 97382, GRUPO = /Group 1/;
+  const FEITOS = new Set([/*FEITOS*/]);
   const S = (ms) => new Promise((r) => setTimeout(r, ms));
   const get = async (u) => {
     const r = await fetch("/api/v1/" + u);
@@ -54,32 +55,49 @@ export const EXTRACTOR = String.raw`(async () => {
         if (i.incidentType === "inGamePenalty" && i.incidentClass === "missed") ex.penT++;
       }
       for (const k in ex) if (ex[k]) s[k] = r3(ex[k]);
-      return { n: p.player.name.replace(/\s+/g, " ").trim(), p: p.position || "M", m: st.minutesPlayed, s };
+      return { i: id, n: p.player.name.replace(/\s+/g, " ").trim(), p: p.position || "M", m: st.minutesPlayed, s };
     });
-    return { j, h: e.homeTeam.name, a: e.awayTeam.name, players };
+    return { j, e: e.id, t: casa ? e.homeTeam.name : e.awayTeam.name, h: e.homeTeam.name, a: e.awayTeam.name, players };
   };
   const caixa = document.createElement("div");
   caixa.style.cssText = "position:fixed;inset:8%;z-index:2147483647;background:#fff;color:#111;border:2px solid #C8102E;border-radius:12px;padding:16px;display:flex;flex-direction:column;gap:10px;font:14px system-ui";
-  const msg = document.createElement("b"); msg.textContent = "Lendo partidos…"; caixa.append(msg); document.body.append(caixa);
+  const msg = document.createElement("b"); msg.textContent = "Lendo partidos…"; caixa.append(msg);
+  const c = document.createElement("button"); c.textContent = "Pechar"; c.onclick = () => caixa.remove(); caixa.append(c); document.body.append(caixa);
   try {
-    const matches = []; let baleiras = 0;
-    for (let j = 1; j <= 38 && baleiras < 2; j++) {
+    const matches = [], fallos = []; let baleiras = 0, lidos = 0, corte = "";
+    for (let j = 1; j <= 38 && baleiras < 2 && !corte; j++) {
       const r = await get("unique-tournament/" + TORNEO + "/season/" + TEMPADA + "/events/round/" + j);
-      const e = ((r && r.events) || []).find((x) => GRUPO.test(x.tournament.name) &&
-        (EQUIPO.test(x.homeTeam.name) || EQUIPO.test(x.awayTeam.name)));
-      if (!e || e.status.type !== "finished") { baleiras++; continue; }
-      baleiras = 0; msg.textContent = "Lendo xornada " + j + "…";
-      const lin = await get("event/" + e.id + "/lineups"); await S(250);
-      const inc = await get("event/" + e.id + "/incidents"); await S(250);
-      const sm = await get("event/" + e.id + "/shotmap"); await S(250);
-      if (lin && inc) matches.push(partido(j, e, lin, inc, sm, EQUIPO.test(e.homeTeam.name) ? "home" : "away"));
+      const xogados = ((r && r.events) || []).filter((x) => GRUPO.test(x.tournament.name) && x.status.type === "finished");
+      if (!xogados.length) { baleiras++; continue; }
+      baleiras = 0;
+      for (const e of xogados.filter((x) => !FEITOS.has(x.id))) {
+        const nome = "X" + j + " " + e.homeTeam.name + " - " + e.awayTeam.name;
+        msg.textContent = "Lendo " + nome + "… (" + lidos + " lidos). Non cambies de pestana.";
+        try {
+          const lin = await get("event/" + e.id + "/lineups"); await S(250);
+          const inc = await get("event/" + e.id + "/incidents"); await S(250);
+          const sm = await get("event/" + e.id + "/shotmap"); await S(250);
+          const dous = lin && inc ? ["home", "away"].map((l) => partido(j, e, lin, inc, sm, l)) : [];
+          if (dous.length && dous.every((d) => d.players.length >= 11)) { matches.push(...dous); lidos++; }
+          else fallos.push(nome);
+        } catch (err) {
+          if (/ (403|429) /.test(err.message)) { corte = " Sofascore cortou a lectura: garda isto e repite máis tarde."; break; }
+          fallos.push(nome);
+        }
+      }
     }
     const txt = JSON.stringify({ fmt: "orating3", matches });
-    msg.textContent = "✓ " + matches.length + " partidos. Copia e pega no panel (Anterior → oRating).";
+    const aviso = (fallos.length ? " Sen estatísticas aínda: " + fallos.join(", ") + "." : "") + corte;
+    if (!lidos) { msg.textContent = "Non hai partidos novos que cargar." + aviso; return; }
+    msg.textContent = "✓ " + lidos + " partidos novos. Copia ou descarga, e lévao ao panel (Anterior → oRating)." + aviso;
     const ta = document.createElement("textarea"); ta.value = txt; ta.readOnly = true; ta.style.cssText = "flex:1;font:11px monospace";
     const b = document.createElement("button"); b.textContent = "Copiar"; b.style.cssText = "padding:12px;background:#C8102E;color:#fff;border:0;border-radius:8px;font-weight:700";
     b.onclick = async () => { ta.select(); try { await navigator.clipboard.writeText(txt); } catch { document.execCommand("copy"); } b.textContent = "✓ Copiado"; };
-    const c = document.createElement("button"); c.textContent = "Pechar"; c.onclick = () => caixa.remove();
-    caixa.append(ta, b, c); window.__orating = txt;
+    const d = document.createElement("a"); d.textContent = "Descargar ficheiro"; d.download = "orating.json";
+    d.href = URL.createObjectURL(new Blob([txt], { type: "application/json" })); d.style.cssText = "text-align:center;padding:8px;color:#C8102E;font-weight:700";
+    caixa.append(ta, b, d, c); window.__orating = txt;
   } catch (err) { msg.textContent = "✗ " + err.message; }
 })();`;
+
+/** Script listo para pegar, saltando os partidos (ids de Sofascore) xa cargados. */
+export const extractor = (feitos = []) => PLANTILLA.replace("/*FEITOS*/", feitos.join(","));
