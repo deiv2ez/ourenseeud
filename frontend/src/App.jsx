@@ -1,6 +1,6 @@
 import { useState, useMemo, useEffect } from "react";
 import { api } from "./lib/api";
-import { EXTRACTOR } from "./lib/extractor";
+import { extractor } from "./lib/extractor";
 import Lineup from "./Lineup";
 
 /* ============================================================================
@@ -64,12 +64,13 @@ const I18N = {
     deserves: "Merece", morePts: "puntos máis", lessPts: "puntos menos", onPar: "o esperado",
     squadTitle: "Plantilla", all: "Todos", gk: "Porteiros", df: "Defensas", mf: "Medios", fw: "Dianteiros",
     rating: "oRating", value: "Valor", years: "anos",
-    ratingHelp: "oRating: nota de rendemento de 0 a 10 comparada con toda a liga; 5,5 é un titular medio do grupo no seu posto. Achega: goles que engade ou evita fronte a un substituto da categoría, contando os minutos. Borde descontinuo: menos de 270 minutos, nota provisional.",
+    ratingHelp: "oRating: nota de rendemento de 0 a 10 comparada con toda a liga; 5,5 é un titular medio do grupo no seu posto. Achega: goles que engade ou evita fronte a un substituto da categoría, contando os minutos. Borde descontinuo: menos de 270 minutos, nota provisional. Diferenzas de 0,3 ou menos entre dous xogadores poden ser azar.",
+    tpPlayers: "Xogadores e notas", tpPlayer: "Xogador", tpAvg: "Nota media", tpNoRatings: "Aínda non hai notas deste equipo.",
     contrib: "Achega", provisional: "Provisional", sortBy: "Ordenar", sortNum: "Dorsal", sortRating: "Nota", sortContrib: "Achega",
     pdPerf: "Rendemento", pdProf: "Competencia", pdProd: "Produción", pdWork: "Responsabilidade", pdWhy: "De onde sae a nota",
     pdWhyHelp: "Goles sumados ou restados na tempada fronte á media da liga no seu posto.",
     pdBasic: "Hai partidos só con datos básicos: a nota é unha aproximación.", pdForm: "Partido a partido",
-    pdWorst: "Peor nota", pdAerial: "% aéreos gañ.", pdPass90: "Pases/90", pdDuels90: "Duelos/90", pdAvail: "% dos minutos",
+    pdWorst: "Peor nota", pdMargin: "Marxe da nota", pdAerial: "% aéreos gañ.", pdPass90: "Pases/90", pdDuels90: "Duelos/90", pdAvail: "% dos minutos",
     pdKey: "Pases clave", pdRecov: "Recup. + intercep.", pdSaves: "Paradas", pdPrevented: "Goles evitados",
     blk: { ataque: "Ataque", balon: "Balón", defensa: "Defensa", erros: "Erros graves", porteria: "Portería", equipo: "Equipo con el no campo" },
     mockNote: "O noso fútbol a través dos datos · modelo predictivo de eficiencia contextual",
@@ -120,12 +121,13 @@ const I18N = {
     deserves: "Merece", morePts: "puntos más", lessPts: "puntos menos", onPar: "lo esperado",
     squadTitle: "Plantilla", all: "Todos", gk: "Porteros", df: "Defensas", mf: "Medios", fw: "Delanteros",
     rating: "oRating", value: "Valor", years: "años",
-    ratingHelp: "oRating: nota de rendimiento de 0 a 10 comparada con toda la liga; 5,5 es un titular medio del grupo en su puesto. Aporte: goles que añade o evita frente a un sustituto de la categoría, contando los minutos. Borde discontinuo: menos de 270 minutos, nota provisional.",
+    ratingHelp: "oRating: nota de rendimiento de 0 a 10 comparada con toda la liga; 5,5 es un titular medio del grupo en su puesto. Aporte: goles que añade o evita frente a un sustituto de la categoría, contando los minutos. Borde discontinuo: menos de 270 minutos, nota provisional. Diferencias de 0,3 o menos entre dos jugadores pueden ser azar.",
+    tpPlayers: "Jugadores y notas", tpPlayer: "Jugador", tpAvg: "Nota media", tpNoRatings: "Aún no hay notas de este equipo.",
     contrib: "Aporte", provisional: "Provisional", sortBy: "Ordenar", sortNum: "Dorsal", sortRating: "Nota", sortContrib: "Aporte",
     pdPerf: "Rendimiento", pdProf: "Competencia", pdProd: "Producción", pdWork: "Responsabilidad", pdWhy: "De dónde sale la nota",
     pdWhyHelp: "Goles sumados o restados en la temporada frente a la media de la liga en su puesto.",
     pdBasic: "Hay partidos solo con datos básicos: la nota es una aproximación.", pdForm: "Partido a partido",
-    pdWorst: "Peor nota", pdAerial: "% aéreos gan.", pdPass90: "Pases/90", pdDuels90: "Duelos/90", pdAvail: "% de los minutos",
+    pdWorst: "Peor nota", pdMargin: "Margen de la nota", pdAerial: "% aéreos gan.", pdPass90: "Pases/90", pdDuels90: "Duelos/90", pdAvail: "% de los minutos",
     pdKey: "Pases clave", pdRecov: "Recup. + intercep.", pdSaves: "Paradas", pdPrevented: "Goles evitados",
     blk: { ataque: "Ataque", balon: "Balón", defensa: "Defensa", erros: "Errores graves", porteria: "Portería", equipo: "Equipo con él en el campo" },
     mockNote: "O noso fútbol a través dos datos · modelo predictivo de eficiencia contextual",
@@ -442,6 +444,7 @@ function AdminPanel({ t, onExit }) {
   const [prevRows, setPrevRows] = useState([]);   // [{home,away,has_stats,raw}]
   const [ratingsRaw, setRatingsRaw] = useState(""); // volcado da plantilla UDO
   const [ratingsOut, setRatingsOut] = useState([]); // resultado dos oRatings
+  const [ratingsStatus, setRatingsStatus] = useState(null); // que partidos teñen notas
   const [udoMatch, setUdoMatch] = useState(null);   // último partido real da UDO
   // Plantel (edición)
   const [squad, setSquad] = useState([]);
@@ -460,7 +463,7 @@ function AdminPanel({ t, onExit }) {
       try { sessionStorage.setItem("udo_token", r.token); } catch { /* noop */ }
       ok = true;
       // as cargas de datos NON deben tirar o login se algunha falla
-      Promise.allSettled([loadNext(r.token), loadPrev(r.token), loadSquad(r.token), loadMatches(r.token)]);
+      Promise.allSettled([loadNext(r.token), loadPrev(r.token), loadSquad(r.token), loadMatches(r.token), loadRatingsStatus(r.token)]);
     } catch {
       setErr("Usuario ou contrasinal incorrectos.");
     } finally { setBusy(false); }
@@ -646,7 +649,38 @@ function AdminPanel({ t, onExit }) {
     } finally { setBusy(false); }
   };
 
+  const loadRatingsStatus = async (tk) => {
+    try { setRatingsStatus(await api.adminRatingsStatus(tk)); } catch { setRatingsStatus(null); }
+  };
+
+  // Extracto completo: súbese xornada a xornada, para que un ficheiro grande non dea timeout.
+  const saveCompleto = async (txt) => {
+    setMsg(""); setBusy(true); setRatingsOut([]);
+    let feitos = 0, act = 0;
+    try {
+      let d;
+      try { d = JSON.parse(txt); } catch { throw new Error("O extracto está cortado. Usa «Descargar ficheiro» e súbeo."); }
+      const porX = {};
+      (d.matches || []).forEach((m) => { (porX[m.j] ||= []).push(m); });
+      const xs = Object.keys(porX).map(Number).sort((a, b) => a - b);
+      if (!xs.length) throw new Error("O extracto non trae partidos.");
+      const raros = new Set();
+      for (const [i, x] of xs.entries()) {
+        setMsg(`Gardando X${x} (${i + 1} de ${xs.length})…`);
+        const res = await api.adminSetRatings(token, x, JSON.stringify({ fmt: d.fmt, matches: porX[x] }));
+        feitos += res.matches; act += res.count;
+        (res.unknown || []).forEach((n) => raros.add(n));
+        if (res.ratings?.length) setRatingsOut(res.ratings);
+      }
+      setRatingsRaw("");
+      setMsg(`✓ ${feitos} partidos e ${act} actuacións gardados.${raros.size ? ` Equipos sen recoñecer: ${[...raros].join(", ")}.` : ""}`);
+    } catch (e) {
+      setMsg(`✗ ${e.message === "ratings" ? "Erro ao gardar." : e.message}${feitos ? ` Quedaron gardados ${feitos} partidos.` : ""}`);
+    } finally { setBusy(false); await loadRatingsStatus(token); }
+  };
+
   const saveRatings = async () => {
+    if (ratingsRaw.trim().startsWith("{")) return saveCompleto(ratingsRaw);
     setMsg(""); setBusy(true); setRatingsOut([]);
     try {
       if (!ratingsRaw.trim()) { setMsg("Pega o volcado das estatísticas dos xogadores da UDO."); setBusy(false); return; }
@@ -655,9 +689,7 @@ function AdminPanel({ t, onExit }) {
       const res = await api.adminSetRatings(token, j, ratingsRaw);
       setRatingsOut(res.ratings || []);
       const ctx = udoMatch?.rival ? ` (partido vs ${udoMatch.rival})` : "";
-      setMsg(res.completo
-        ? `✓ ${res.matches} partidos con datos completos, ${res.count} actuacións (${res.storage}). Abaixo, a X${res.jornada}.`
-        : `✓ Calculados ${res.count} oRatings da xornada ${j}${ctx} (${res.storage}).`);
+      setMsg(`✓ Calculados ${res.count} oRatings da xornada ${j}${ctx} (${res.storage}).`);
     } catch (e) {
       setMsg(`✗ ${e.message && e.message !== "ratings" ? e.message : "Erro ao calcular os oRatings. Revisa o formato."}`);
     } finally { setBusy(false); }
@@ -749,18 +781,30 @@ function AdminPanel({ t, onExit }) {
 
             {/* oRatings da plantilla da UDO */}
             <div className="mt-8 border-t border-neutral-200 pt-5">
-              <h2 className="mb-1 text-sm font-bold">oRating · plantilla UD Ourense</h2>
-              <p className="mb-2 text-xs text-neutral-500">
-                <b>Datos completos (recomendado):</b> 1) copia o script, 2) abre sofascore.com, preme F12 → Console,
-                pégao e dálle a Intro, 3) preme «Copiar» no cadro que sae e pega aquí. Trae todos os
-                partidos da tempada dunha vez e pódese repetir cada semana sen duplicar nada.
-              </p>
+              <h2 className="mb-1 text-sm font-bold">oRating · os 20 equipos</h2>
+              {ratingsStatus && (
+                <div className="mb-3 rounded-md bg-neutral-100 px-3 py-2 text-xs text-neutral-700">
+                  <b>{ratingsStatus.loaded} de {ratingsStatus.played}</b> partidos xogados con notas.
+                  {ratingsStatus.missing.length > 0 && <> Faltan: {ratingsStatus.missing.slice(0, 10).map((m) => `X${m.jornada} ${m.home}-${m.away}`).join(" · ")}
+                    {ratingsStatus.missing.length > 10 && ` e ${ratingsStatus.missing.length - 10} máis`}.</>}
+                </div>
+              )}
+              <ol className="mb-3 list-decimal space-y-1 pl-5 text-xs text-neutral-600">
+                <li>Copia o script. Só lerá os partidos que faltan.</li>
+                <li>Abre sofascore.com, preme F12 → Consola, pégao e dálle a Intro.</li>
+                <li>Cando remate, copia o resultado e pégao aquí, ou descárgao e sube o ficheiro.</li>
+              </ol>
               <button type="button" onClick={async () => {
-                try { await navigator.clipboard.writeText(EXTRACTOR); setMsg("✓ Script copiado. Pégao na consola de sofascore.com."); }
+                try { await navigator.clipboard.writeText(extractor(ratingsStatus?.events)); setMsg("✓ Script copiado. Pégao na consola de sofascore.com."); }
                 catch { setMsg("✗ O navegador non deixou copiar o script."); }
-              }} className="mb-3 w-full rounded-lg border border-neutral-300 bg-white py-2 text-xs font-bold text-neutral-700">Copiar script de Sofascore</button>
+              }} className="mb-2 w-full rounded-lg border border-neutral-300 bg-white py-2.5 text-xs font-bold text-neutral-700">1. Copiar script de Sofascore</button>
+              <label className={`mb-3 block w-full cursor-pointer rounded-lg border border-neutral-300 bg-white py-2.5 text-center text-xs font-bold text-neutral-700 ${busy ? "pointer-events-none opacity-50" : ""}`}>
+                3. Subir ficheiro descargado
+                <input type="file" accept=".json,.txt,application/json" className="sr-only" aria-label="Subir ficheiro oRating"
+                  onChange={async (e) => { const f = e.target.files?.[0]; e.target.value = ""; if (f) saveCompleto(await f.text()); }} />
+              </label>
               <p className="mb-2 text-xs text-neutral-500">
-                Tamén vale o volcado clásico da táboa de xogadores, pero sen xG, paradas nin erros a nota é só aproximada.
+                Tamén vale o volcado clásico da táboa de xogadores, só para a UDO: sen xG, paradas nin erros a nota é aproximada.
               </p>
               {udoMatch && udoMatch.played && (
                 <div className="mb-3 rounded-md bg-neutral-100 px-3 py-2 text-xs text-neutral-600">
@@ -768,12 +812,13 @@ function AdminPanel({ t, onExit }) {
                 </div>
               )}
               <textarea value={ratingsRaw} onChange={(e) => setRatingsRaw(e.target.value)}
-                rows={4} placeholder="Pega aquí o volcado dos xogadores da UD Ourense…"
+                rows={4} placeholder="Pega aquí o resultado do script (ou o volcado clásico da UD Ourense)…"
                 className="w-full resize-y rounded-md border border-neutral-300 px-2 py-1.5 text-xs font-mono" />
               <button onClick={saveRatings} disabled={busy}
                 className="mt-3 w-full rounded-lg border border-neutral-800 bg-neutral-800 py-2.5 text-sm font-bold text-white disabled:opacity-50">
                 {busy ? "Calculando…" : "Calcular e gardar oRatings"}
               </button>
+              {msg && <p className="mt-2 text-sm font-medium" style={{ color: msg.startsWith("✓") ? "#1a8a4a" : msg.startsWith("✗") ? "#c0392b" : "#666" }}>{msg}</p>}
               {ratingsOut.length > 0 && (
                 <div className="mt-3 space-y-1">
                   {ratingsOut.map((p, i) => (
@@ -1108,6 +1153,71 @@ function adaptStandings(apiRows) {
 }
 
 /* ======================================================== FICHA EQUIPO ==== */
+/* Plantel dun equipo con notas. Tocar un xogador abre a mesma ficha que na Plantilla. */
+function TeamPlayers({ t, slug }) {
+  const [d, setD] = useState(null);
+  const [sort, setSort] = useState("nota");
+  const [sel, setSel] = useState(null);
+  useEffect(() => {
+    let alive = true;
+    setD(null); setSel(null);
+    api.teamPlayers(slug).then((x) => alive && setD(x)).catch(() => alive && setD({ players: [] }));
+    return () => { alive = false; };
+  }, [slug]);
+  const POS = { G: "POR", D: "DEF", M: "MED", F: "DEL" };
+  const val = {
+    nota: (p) => p.nota - (p.provisional ? 100 : 0),
+    achega: (p) => p.achega ?? -99,
+    mins: (p) => p.mins,
+  }[sort];
+  const list = d ? [...d.players].sort((a, b) => val(b) - val(a) || (b.achega ?? -99) - (a.achega ?? -99)) : [];
+  const th = (k, label, cls = "") => (
+    <th className={`p-0 text-right font-medium ${cls}`} aria-sort={sort === k ? "descending" : "none"}>
+      <button onClick={() => setSort(k)} className={`w-full px-1 py-2 text-right ${sort === k ? "font-bold text-neutral-900" : "text-neutral-500"}`}>{label}{sort === k ? " ↓" : ""}</button>
+    </th>
+  );
+  return (
+    <section className="mt-4 rounded-lg border border-neutral-200 bg-white p-4">
+      <div className="mb-2 flex items-baseline justify-between gap-3">
+        <h3 className="text-xs font-bold uppercase tracking-wide text-neutral-500">{t.tpPlayers}</h3>
+        {d?.avg != null && <span className="text-xs text-neutral-500">{t.tpAvg}: <b className="tabular-nums text-neutral-900">{d.avg.toFixed(1)}</b> · {d.matches} {t.pdGames}</span>}
+      </div>
+      {!d ? <Loading text={t.loading} /> : !list.length ? (
+        <p className="py-6 text-center text-sm text-neutral-500">{t.tpNoRatings}</p>
+      ) : (
+        <>
+          <table className="w-full table-fixed text-xs">
+            <thead><tr className="border-b border-neutral-200">
+              <th className="px-1 py-2 text-left font-medium text-neutral-500">{t.tpPlayer}</th>
+              {th("mins", t.pdMin, "w-11")}{th("achega", t.contrib, "w-16")}{th("nota", t.sortRating, "w-14")}
+            </tr></thead>
+            <tbody>
+              {list.map((p) => (
+                <tr key={p.key} onClick={() => setSel(p)} className="cursor-pointer border-b border-neutral-100 hover:bg-neutral-50">
+                  <td className="px-1 py-2.5">
+                    <button className="flex w-full items-center gap-2 text-left">
+                      <span className="w-8 shrink-0 text-[10px] font-bold text-neutral-500">{POS[p.pos] || p.pos}</span>
+                      <span className="min-w-0 font-semibold leading-tight">{p.name}</span>
+                    </button>
+                  </td>
+                  <td className="px-1 text-right tabular-nums text-neutral-600">{p.mins}</td>
+                  <td className="px-1 text-right tabular-nums text-neutral-600">{signed(p.achega)}</td>
+                  <td className="px-1 text-right">
+                    <span className="inline-grid h-7 w-9 place-items-center rounded-md font-black tabular-nums text-white" title={p.provisional ? t.provisional : undefined}
+                      style={{ backgroundColor: ratingColor(p.nota), outline: p.provisional ? "1.5px dashed #a3a3a3" : "none", outlineOffset: 1 }}>{p.nota.toFixed(1)}</span>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          <p className="mt-3 text-[11px] text-neutral-500">{t.ratingHelp}</p>
+        </>
+      )}
+      {sel && <PlayerDetail t={t} team={slug} name={sel.key} title={sel.name} onClose={() => setSel(null)} />}
+    </section>
+  );
+}
+
 function TeamProfile({ t, slug, onBack }) {
   const [d, setD] = useState(null);
   useEffect(() => {
@@ -1249,6 +1359,8 @@ function TeamProfile({ t, slug, onBack }) {
           )}
         </section>
       )}
+
+      <TeamPlayers t={t} slug={slug} />
 
       {/* ---- Rendemento xG (capa de análise; só se hai estatísticas metidas) ---- */}
       {d.xg && (
@@ -2115,18 +2227,18 @@ function EvoChart({ evo }) {
 /* ============================================================== PLANTILLA == */
 /* Ficha de xogador: modal cos datos agregados (goles, asist, /90, duelos...). */
 const signed = (v) => (v == null ? "–" : `${v > 0 ? "+" : v < 0 ? "−" : ""}${Math.abs(v).toFixed(1)}`);
-function PlayerDetail({ t, name, title, onClose }) {
+function PlayerDetail({ t, name, title, team, onClose }) {
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
   useEffect(() => {
     let alive = true;
     (async () => {
-      try { const r = await api.playerDetail(name); if (alive) setData(r); }
+      try { const r = await (team ? api.teamPlayer(team, name) : api.playerDetail(name)); if (alive) setData(r); }
       catch { if (alive) setData({ games: 0, stats: null }); }
       finally { if (alive) setLoading(false); }
     })();
     return () => { alive = false; };
-  }, [name]);
+  }, [name, team]);
 
   const s = data?.stats;
   const pc = (v) => (v != null ? `${v}%` : "—");
@@ -2172,6 +2284,7 @@ function PlayerDetail({ t, name, title, onClose }) {
                 <div className="text-xl font-black tabular-nums">{signed(s.achega)}</div>
               </div>
               <div className="text-xs tabular-nums text-neutral-500">
+                {s.margin != null && <div>{t.pdMargin}: <b>±{s.margin.toFixed(1)}</b></div>}
                 <div><b>{s.games}</b> {t.pdGames}{s.provisional ? ` · ${t.provisional}` : ""}</div>
                 <div>{t.pdORbest}: <b>{s.orating_best?.toFixed(1)}</b></div>
                 <div>{t.pdWorst}: <b>{s.orating_worst?.toFixed(1)}</b></div>
