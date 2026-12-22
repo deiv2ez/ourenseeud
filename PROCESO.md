@@ -359,3 +359,42 @@ QUE FALTA NOS DATOS: goles anulados, regalos do porteiro que Sofascore non marca
   datos en jsonb; a nota NON se garda, recalcúlase ao ler.
 - Endpoints: GET /api/team/{slug}/players · GET /api/team/{slug}/player/{id} · GET /api/admin/ratings-status.
 - Comprobado: script real contra Sofascore = dataset de calibración; 169 partidos e 5.293 actuacións cargados en local.
+
+## ✅ oRATING v3.2 — nota de tempada con escala propia (22/12)
+MOTIVO (David, mirando outros equipos): a nota de tempada era a media dos partidos e quedaba toda preto do 5
+(Anai Morales, 11 goles, 6,6 en ámbar); os minutos non contaban; Hugo Ríos saía dúas veces; porteiros baixos.
+
+- NOTA DE TEMPADA: xa non é unha media. Compara a tempada de cada un coas do seu posto (percentís entre os que
+  teñen ≥450'): 5,5 = habitual medio · 7,5 = 10 % mellor · 9 = 1 % mellor. É o que fai HQE co "overall".
+  Ingredientes: 70 % notas de partido + 30 % goles achegados, divididos entre minutos + 2×90'×partidos do equipo.
+  As notas de PARTIDO non cambian (porteiros: 0,07 de media).
+- A escala corrixe o número de xornadas (con poucas, as medias dispersan máis): percentís estables coas X5, X9 e X13.
+- Paradas: gol evitado 0,50 → 0,70 (dif. de goles seguinte 0,180 → 0,189; fiabilidade de porteiros 0,20 → 0,22).
+- Fichas duplicadas de Sofascore: únense se mesmo equipo, nome contido no outro (≥2 palabras) e nunca coincidiron
+  nun partido. Catro casos: Hugo Ríos, Álex Blanco, Ilyas El Arbaoui, Mustapha Muhammad.
+- A ficha amosa tamén "Media dos partidos" e a marxe na escala nova (±1 aprox.: estirar a escala non dá máis certeza).
+
+VALIDACIÓN (60 particións da tempada en metades): anticipa a outra metade IGUAL que a media vella
+(achega 0,354 → 0,357; notas 0,375 → 0,376). Non é máis preditiva: distingue mellor. Equipo vs puntos: 0,82 → 0,82.
+Os 8 xogadores que David pon arriba: percentil medio 85,5 → 89,4 (non se usaron para axustar).
+
+NON CAMBIA (probado): máis peso a goles/xG (baixa a fiabilidade 0,30 → 0,26-0,28); acerto de pase esperado por posto
+(non mellora, e Unzueta queda igual). Unzueta (62 % de pases, percentil 6 dos dianteiros; xA 0,03/90), Buján (0 goles,
+percentil 94 en perdas) e Hugo Ríos (goles evitados −0,04: media exacta) non soben: os datos non o apoian.
+
+## ✅ oRATING v3.3 — defensas de equipos frouxos e porteiros (22/12)
+Tres preguntas de David antes de subir a v3.2 (a v3.3 inclúea):
+
+1) ¿Castiga de máis aos defensas dos equipos frouxos? SI, pero non polo bloque de equipo. A nota dos defensas ía ligada á
+   forza do equipo o dobre ca de Sofascore (0,56 fronte a 0,27; nos medios 0,61 e 0,54). Baixar o bloque EMPEORA a predición
+   (xG 0,368 → 0,360). O que faltaba: as accións defensivas propias valían pouco. CAMBIO: x1,5 nos defensas.
+   Fiabilidade dos defensas 0,29 → 0,34. Con x2 xa premia de máis aos centrais.
+2) ¿Castiga de máis a quen regatea ou arrisca? NON. 253 xogadores: relación entre regates intentados e infravaloración 0,02;
+   perdas −0,08 (límite do azar ≈0,13). Un regate compensa desde o 44 % de acerto; a media é 46 % (medios) e 45 % (dianteiros).
+3) Porteiros: o 97-99 % da diferenza entre eles son goles evitados, e só ≈25 % diso é sinal en media tempada (campo ≈56 %).
+   CAMBIOS: a) Sofascore non daba ese dato en 27 actuacións (14 na X7): calcúlase con xGOT − goles (r 0,97);
+   b) un penalti parado conta a metade; c) a nota de TEMPADA do porteiro achégase ao 5,5 (x0,7).
+   Probado sen mellora: máis peso a saídas, balóns altos, pase, número de paradas.
+VALIDACIÓN: anticipa a outra metade da tempada mellor ca v3.2, tamén medido con Sofascore (0,312 → 0,320, en 92 % das particións).
+As notas de PARTIDO cambian pouco: defensas 0,15 e porteiros 0,11 de media; medios e dianteiros, nada.
+OLLO: hai que volver cargar o ficheiro da liga no panel para que os porteiros teñan os datos novos (gpr, pps).
