@@ -1,0 +1,85 @@
+/* Script que se pega na consola do navegador en sofascore.com. Le as estatísticas por
+   xogador de TODOS os partidos xogados pola UD Ourense e amosa o extracto para copiar.
+   Vai como texto (non se executa na app): o panel só o copia ao portapapeis. */
+export const EXTRACTOR = String.raw`(async () => {
+  const TORNEO = 17073, TEMPADA = 97382, GRUPO = /Group 1/, EQUIPO = /Unión Deportiva Ourense|UD Ourense/;
+  const S = (ms) => new Promise((r) => setTimeout(r, ms));
+  const get = async (u) => {
+    const r = await fetch("/api/v1/" + u);
+    if (r.status === 404) return null;
+    if (!r.ok) throw new Error("Sofascore respondeu " + r.status + " en " + u);
+    return r.json();
+  };
+  const CAMPOS = { gol: "goals", asi: "goalAssist", xg: "expectedGoals", xa: "expectedAssists", kp: "keyPass",
+    tir: "totalShots", pOk: "accuratePass", pTo: "totalPass", poT: "totalOwnHalfPasses",
+    prT: "totalOppositionHalfPasses", prO: "accurateOppositionHalfPasses", lbT: "totalLongBalls",
+    ceO: "accurateCross", ceT: "totalCross", reO: "wonContest", reT: "totalContest",
+    con: "totalProgressiveBallCarriesDistance", faR: "wasFouled", fal: "fouls", dis: "dispossessed",
+    mal: "unsuccessfulTouch", enO: "wonTackle", sup: "challengeLost", int: "interceptionWon",
+    rec: "ballRecovery", des: "totalClearance", blo: "outfielderBlock", aeG: "aerialWon", aeP: "aerialLost",
+    duG: "duelWon", duP: "duelLost", erT: "errorLeadToAShot", erG: "errorLeadToAGoal", pp: "ownGoals",
+    penC: "penaltyConceded", penP: "penaltyWon", par: "saves", gpr: "goalsPrevented",
+    sal: "goodHighClaim", lib: "accurateKeeperSweeper", pun: "punches" };
+  const r3 = (v) => Math.round(v * 1000) / 1000;
+  const partido = (j, e, lin, inc, sm, lado) => {
+    const casa = lado === "home";
+    const minuto = (i) => Math.min(i.time, 90);
+    const I = inc.incidents || [];
+    // Sofascore repite algúns tiros (dous provedores): un por xogador e minuto
+    const vistos = new Set(), tiros = [];
+    for (const t of (sm && sm.shotmap) || []) {
+      const k = [t.player && t.player.id, t.time, t.addedTime || 0].join("-");
+      if (!vistos.has(k)) { vistos.add(k); tiros.push(t); }
+    }
+    const goles = I.filter((i) => i.incidentType === "goal");
+    const players = lin[lado].players.filter((p) => p.statistics && p.statistics.minutesPlayed).map((p) => {
+      const id = p.player.id, st = p.statistics, s = {};
+      for (const k in CAMPOS) { const v = st[CAMPOS[k]]; if (v) s[k] = r3(v); }
+      let a = p.substitute ? null : 0, b = 91, roj = 0;
+      for (const i of I) {
+        if (i.incidentType === "substitution" && i.isHome === casa) {
+          if (i.playerIn && i.playerIn.id === id) a = minuto(i);
+          if (i.playerOut && i.playerOut.id === id) b = minuto(i);
+        }
+        if (i.incidentType === "card" && i.isHome === casa && i.player && i.player.id === id &&
+            (i.incidentClass === "red" || i.incidentClass === "yellowRed")) { b = minuto(i); roj = 1; }
+      }
+      if (a === null) a = Math.max(0, 90 - st.minutesPlayed);
+      const dentro = (t) => (a === 0 ? t >= 0 : t > a) && t <= b;
+      const ex = { gfC: 0, gcC: 0, xfC: 0, xcC: 0, penG: 0, penT: 0, roj };
+      for (const g of goles) if (dentro(minuto(g))) ex[g.isHome === casa ? "gfC" : "gcC"] += 1;
+      for (const t of tiros) if (dentro(minuto(t))) ex[t.isHome === casa ? "xfC" : "xcC"] += t.xg || 0;
+      for (const i of I) if (i.player && i.player.id === id && i.isHome === casa) {
+        if (i.incidentType === "goal" && i.incidentClass === "penalty") { ex.penG++; ex.penT++; }
+        if (i.incidentType === "inGamePenalty" && i.incidentClass === "missed") ex.penT++;
+      }
+      for (const k in ex) if (ex[k]) s[k] = r3(ex[k]);
+      return { n: p.player.name.replace(/\s+/g, " ").trim(), p: p.position || "M", m: st.minutesPlayed, s };
+    });
+    return { j, h: e.homeTeam.name, a: e.awayTeam.name, players };
+  };
+  const caixa = document.createElement("div");
+  caixa.style.cssText = "position:fixed;inset:8%;z-index:2147483647;background:#fff;color:#111;border:2px solid #C8102E;border-radius:12px;padding:16px;display:flex;flex-direction:column;gap:10px;font:14px system-ui";
+  const msg = document.createElement("b"); msg.textContent = "Lendo partidos…"; caixa.append(msg); document.body.append(caixa);
+  try {
+    const matches = []; let baleiras = 0;
+    for (let j = 1; j <= 38 && baleiras < 2; j++) {
+      const r = await get("unique-tournament/" + TORNEO + "/season/" + TEMPADA + "/events/round/" + j);
+      const e = ((r && r.events) || []).find((x) => GRUPO.test(x.tournament.name) &&
+        (EQUIPO.test(x.homeTeam.name) || EQUIPO.test(x.awayTeam.name)));
+      if (!e || e.status.type !== "finished") { baleiras++; continue; }
+      baleiras = 0; msg.textContent = "Lendo xornada " + j + "…";
+      const lin = await get("event/" + e.id + "/lineups"); await S(250);
+      const inc = await get("event/" + e.id + "/incidents"); await S(250);
+      const sm = await get("event/" + e.id + "/shotmap"); await S(250);
+      if (lin && inc) matches.push(partido(j, e, lin, inc, sm, EQUIPO.test(e.homeTeam.name) ? "home" : "away"));
+    }
+    const txt = JSON.stringify({ fmt: "orating3", matches });
+    msg.textContent = "✓ " + matches.length + " partidos. Copia e pega no panel (Anterior → oRating).";
+    const ta = document.createElement("textarea"); ta.value = txt; ta.readOnly = true; ta.style.cssText = "flex:1;font:11px monospace";
+    const b = document.createElement("button"); b.textContent = "Copiar"; b.style.cssText = "padding:12px;background:#C8102E;color:#fff;border:0;border-radius:8px;font-weight:700";
+    b.onclick = async () => { ta.select(); try { await navigator.clipboard.writeText(txt); } catch { document.execCommand("copy"); } b.textContent = "✓ Copiado"; };
+    const c = document.createElement("button"); c.textContent = "Pechar"; c.onclick = () => caixa.remove();
+    caixa.append(ta, b, c); window.__orating = txt;
+  } catch (err) { msg.textContent = "✗ " + err.message; }
+})();`;

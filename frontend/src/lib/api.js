@@ -103,7 +103,10 @@ api.adminSetRatings = (token, jornada, raw) =>
     method: "POST",
     headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
     body: JSON.stringify({ jornada, raw }),
-  }).then((r) => { if (!r.ok) throw new Error("ratings"); return r.json(); });
+  }).then(async (r) => {
+    if (!r.ok) { const e = await r.json().catch(() => ({})); throw new Error(typeof e.detail === "string" ? e.detail : "ratings"); }
+    return r.json();
+  });
 
 api.adminGetSquad = (token) =>
   fetch(`${BASE}/api/admin/squad`, { headers: { Authorization: `Bearer ${token}` } })
