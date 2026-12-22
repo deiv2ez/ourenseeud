@@ -398,3 +398,35 @@ Tres preguntas de David antes de subir a v3.2 (a v3.3 inclúea):
 VALIDACIÓN: anticipa a outra metade da tempada mellor ca v3.2, tamén medido con Sofascore (0,312 → 0,320, en 92 % das particións).
 As notas de PARTIDO cambian pouco: defensas 0,15 e porteiros 0,11 de media; medios e dianteiros, nada.
 OLLO: hai que volver cargar o ficheiro da liga no panel para que os porteiros teñan os datos novos (gpr, pps).
+
+## ✅ SCOUTING — toda a liga cruzada (22/12)
+
+Sección nova na navegación, con dúas pestanas: **Xogadores** (talento oculto, finalización e creación,
+mapa de impacto, volume e eficacia, parecidos, buscador) e **Equipos** (goles e xG, dominio, estilo, táboa).
+
+**Como está feito.** `GET /api/scouting` manda unha soa vez os totais dos 487 xogadores e 20 equipos (42 KB
+comprimidos, en memoria ata que se cargan datos novos). Os /90, percentís, filtros e parecidos calcúlaos o
+navegador en `lib/scout.js`. Non hai táboas novas en Supabase. A nota é a mesma ca nas fichas (comprobado).
+As pezas comúns (`Crest`, `ratingColor`…) pasaron de App.jsx a `ui.jsx`.
+
+**Probado antes de facelo (metades da tempada ao chou, 169 partidos):**
+- *Talento oculto* (<50 % dos minutos e percentil ≥75 do posto en impacto axustado): na outra metade renden
+  +0,034 goles/90 sobre a media, fronte a −0,024 do resto de suplentes; mellor no 96 % das particións
+  (K = 800'). Os porteiros quedan fóra: con poucos partidos a súa nota é case todo ruído.
+- *Rachas*: goles − xG case non se repite (r 0,13; asistencias − xA, 0,01). O quinto que máis fallaba pasa de
+  0,08 a 0,20 goles/90; o quinto en racha, de 0,43 a 0,24. O xG anticipa os goles futuros mellor ca os goles
+  (0,50 fronte a 0,45); o xA, as asistencias (0,30 fronte a 0,18).
+- *Parecidos*: 23 medidas pesadas pola súa fiabilidade. Recoñece ao mesmo xogador entre metades no posto
+  mediano 4 de 95 (D), 2 de 104 (M), 2 de 38 (F) e 4 de 23 (G); sen pesos era peor (5, 3 e 2,7).
+- *Parecidos entre compañeiros* (revisión pedida por David: Labrada–Puime): de media os compañeiros non se
+  parecen máis ca o resto, pero si no primeiro posto. En defensas, 18 de 124 tiñan un compañeiro de máis
+  parecido (por azar, 5). Viña de catro medidas que marca o club: pases, % de acerto, % de longos e campo onde
+  pasa. O bloque "equipo con el no campo" nunca entrou. Agora réstaselles o valor dos compañeiros: D 12, M 6 e
+  F 2 (azar 5, 7 e 3), e recoñece igual de ben a cada xogador entre metades. Quitar esas medidas empeoraba
+  (posto mediano en D, de 4 a 7). Porteiros sen axuste: son 20 con compañeiro e non melloraba.
+- *Estilo*: a intensidade mídese por cada 100 pases do rival; sen axustar é menos estable (0,48 fronte a 0,58).
+
+**Límites.** Sofascore só dá catro postos (POR/DEF/MED/DEL): laterais e centrais van xuntos, e algún extremo sae
+como MED. Non hai idade, contrato nin pé bo. Os seguidos (★) gárdanse só no navegador de cada un.
+
+Probas: `cd backend && python -m pytest tests -q` (30) · `cd frontend && npm test` (9).
