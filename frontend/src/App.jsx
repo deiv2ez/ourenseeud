@@ -1,7 +1,9 @@
-import { useState, useMemo, useEffect } from "react";
+import { useState, useMemo, useEffect, useRef } from "react";
 import { api } from "./lib/api";
 import { extractor } from "./lib/extractor";
 import Lineup from "./Lineup";
+import Scouting from "./Scouting";
+import { RED, ratingColor, signed, T, BrandCrest, Crest, Loading, SectionHead } from "./ui";
 
 /* ============================================================================
    OURENSE É UD — App unificada (preview navegable, sen login aínda)
@@ -20,20 +22,6 @@ import Lineup from "./Lineup";
    arranca a cero o 30/08). Bilingüe gl/es.
    ============================================================================ */
 
-const RED = "#C8102E";
-
-// Código de cores do oRating (6 tramos). Compartido por Plantilla e Once.
-//   0.0–4.9 Insuficiente (vermello) · 5.0–5.9 Suficiente (laranxa) · 6.0–6.9 Ben (ámbar)
-//   7.0–7.9 Notable (verde claro) · 8.0–8.9 Excelente (verde escuro) · 9.0–10 Estelar (celeste)
-function ratingColor(r) {
-  if (r == null) return "#c4c4c4";
-  if (r >= 9.0) return "#0ea5e9";
-  if (r >= 8.0) return "#1a8a4a";
-  if (r >= 7.0) return "#4ade80";
-  if (r >= 6.0) return "#c99700";
-  if (r >= 5.0) return "#e67e22";
-  return "#c0392b";
-}
 const ZONE = {
   promo: { bar: "#1a8a4a", soft: "#e7f5ec" }, // ascenso directo — verde
   po:    { bar: "#e0a500", soft: "#fdf6e3" }, // playoff — amarillo
@@ -44,7 +32,8 @@ const ZONE = {
 const I18N = {
   gl: {
     tagline: "a nosa vida",
-    nav: { dashboard: "Clasificación", sim: "Simulador", matchday: "Xornada", analysis: "Análise", hub: "UD Ourense", squad: "Plantilla", once: "Once" },
+    nav: { dashboard: "Clasificación", sim: "Simulador", matchday: "Xornada", analysis: "Análise", hub: "UD Ourense", squad: "Plantilla", once: "Once", scout: "Scouting" },
+    navM: { dashboard: "Táboa", sim: "Simular", matchday: "Xornada", analysis: "Análise", hub: "UDO", squad: "Plantel", once: "Once", scout: "Scout" },
     season: "Tempada 2026-27 · 1ª RFEF · Grupo 1",
     team: "Equipo", pld: "PX", gf: "GF", ga: "GC", gd: "DG", pts: "Ptos", form: "Forma",
     oPts: "oPts", diff: "Δ", xg: "xG",
@@ -76,7 +65,7 @@ const I18N = {
     mockNote: "O noso fútbol a través dos datos · modelo predictivo de eficiencia contextual",
     mdTitle: "Previa da xornada", mdSub: "Predición do modelo para cada partido",
     mdExpected: "Resultado esperado", mdOGoals: "Goles esperados", mdDraw: "Empate", mdProb: "Probabilidades", mdNoData: "Aínda non hai xornada dispoñible.", loading: "Cargando datos…", loadErr: "Non se puideron cargar os datos. Proba a recargar.",
-    tpBack: "← Volver á clasificación", tpNext: "Próximo partido", tpCalendar: "Calendario",
+    tpBack: "← Volver á clasificación", tpBackScout: "← Volver a Scouting", tpNext: "Próximo partido", tpCalendar: "Calendario",
     tpPlayed: "Xogados", tpUpcoming: "Pendentes", tpHome: "Casa", tpAway: "Fóra", tpJ: "X",
     tpStyle: "Perfil de estilo", tpOffense: "Ataque", tpDefense: "Defensa",
     tpHomePerf: "Local", tpAwayPerf: "Visitante", tpStyleNote: "Nota de estilo (prensa)", tpWin: "Vitoria", tpDraw: "Empate", tpLoss: "Derrota", reportBtn: "↓ Descargar informe do próximo partido (PDF)",
@@ -101,7 +90,8 @@ const I18N = {
   },
   es: {
     tagline: "a nosa vida",
-    nav: { dashboard: "Clasificación", sim: "Simulador", matchday: "Jornada", analysis: "Análisis", hub: "UD Ourense", squad: "Plantilla", once: "Once" },
+    nav: { dashboard: "Clasificación", sim: "Simulador", matchday: "Jornada", analysis: "Análisis", hub: "UD Ourense", squad: "Plantilla", once: "Once", scout: "Scouting" },
+    navM: { dashboard: "Tabla", sim: "Simular", matchday: "Jornada", analysis: "Análisis", hub: "UDO", squad: "Plantel", once: "Once", scout: "Scout" },
     season: "Temporada 2026-27 · 1ª RFEF · Grupo 1",
     team: "Equipo", pld: "PJ", gf: "GF", ga: "GC", gd: "DG", pts: "Pts", form: "Forma",
     oPts: "oPts", diff: "Δ", xg: "xG",
@@ -133,7 +123,7 @@ const I18N = {
     mockNote: "O noso fútbol a través dos datos · modelo predictivo de eficiencia contextual",
     mdTitle: "Previa de la jornada", mdSub: "Predicción del modelo para cada partido",
     mdExpected: "Resultado esperado", mdOGoals: "Goles esperados", mdDraw: "Empate", mdProb: "Probabilidades", mdNoData: "Aún no hay jornada disponible.", loading: "Cargando datos…", loadErr: "No se pudieron cargar los datos. Prueba a recargar.",
-    tpBack: "← Volver a la clasificación", tpNext: "Próximo partido", tpCalendar: "Calendario",
+    tpBack: "← Volver a la clasificación", tpBackScout: "← Volver a Scouting", tpNext: "Próximo partido", tpCalendar: "Calendario",
     tpPlayed: "Jugados", tpUpcoming: "Pendientes", tpHome: "Casa", tpAway: "Fuera", tpJ: "J",
     tpStyle: "Perfil de estilo", tpOffense: "Ataque", tpDefense: "Defensa",
     tpHomePerf: "Local", tpAwayPerf: "Visitante", tpStyleNote: "Nota de estilo (prensa)", tpWin: "Victoria", tpDraw: "Empate", tpLoss: "Derrota", reportBtn: "↓ Descargar informe del próximo partido (PDF)",
@@ -159,18 +149,6 @@ const I18N = {
 };
 
 /* ------------------------------------------------------- datos mock ------- */
-const T = {
-  ponferradina:{n:"SD Ponferradina",c:"#1f5fbf",s:"PFR"}, "racing-ferrol":{n:"Racing Ferrol",c:"#0a7a2f",s:"FER"},
-  merida:{n:"AD Mérida",c:"#0b0b0b",s:"MER"}, zamora:{n:"Zamora CF",c:"#c8102e",s:"ZAM"},
-  pontevedra:{n:"Pontevedra CF",c:"#1a3a7a",s:"PON"}, ourense:{n:"UD Ourense",c:RED,s:"OUR",udo:true},
-  extremadura:{n:"CD Extremadura",c:"#0b6e3b",s:"EXT"}, "bilbao-ath":{n:"Bilbao Athletic",c:"#c10000",s:"ATH"},
-  cacereno:{n:"CP Cacereño",c:"#0b6e3b",s:"CAC"}, mirandes:{n:"CD Mirandés",c:"#b1121b",s:"MIR"},
-  barakaldo:{n:"Barakaldo CF",c:"#e0b000",s:"BAR"}, leonesa:{n:"CyD Leonesa",c:"#0a1b3d",s:"CUL"},
-  aviles:{n:"Real Avilés",c:"#111",s:"AVI"}, "real-union":{n:"Real Unión",c:"#c8102e",s:"RUN"},
-  fabril:{n:"RC Dep. Fabril",c:"#1874c4",s:"FAB"}, logrones:{n:"UD Logroñés",c:"#c8102e",s:"LOG"},
-  unionistas:{n:"Unionistas",c:"#0a1b3d",s:"UNI"}, coria:{n:"CD Coria",c:"#123f8c",s:"COR"},
-  lugo:{n:"CD Lugo",c:"#9b1b30",s:"LUG"}, arenas:{n:"Arenas Club",c:"#111",s:"ARE"},
-};
 const MOCK = [
   { k:"ponferradina", pld:8,w:6,d:1,l:1,gf:15,ga:6, opts:17.9,xg:12.9, F:["W","W","D","W","W"], pC:31,pP:79,pR:1 },
   { k:"racing-ferrol",pld:8,w:5,d:2,l:1,gf:13,ga:7, opts:16.2,xg:11.4, F:["W","D","W","W","L"], pC:20,pP:72,pR:1 },
@@ -226,40 +204,7 @@ const SQUAD = [
 ];
 
 /* ---------------------------------------------------- helpers UI ---------- */
-function BrandCrest({ size = 36 }) {
-  // Logo PERSONALIZADO da marca (icona, cabeceiras, pantalla de carga) desde
-  // /public/escudos/logo.png. NON se usa nas clasificacións (alí vai o escudo normal).
-  // Mentres non exista o PNG, cae a un placeholder "é" en vermello.
-  const [ok, setOk] = useState(true);
-  if (ok) {
-    return (
-      <img src="/escudos/logo.png" alt="Ourense é UD" onError={() => setOk(false)}
-        className="shrink-0" style={{ width: size, height: size, objectFit: "contain" }} />
-    );
-  }
-  return (
-    <span className="grid shrink-0 place-items-center rounded-md text-lg font-black text-white"
-      style={{ width: size, height: size, backgroundColor: RED }}>é</span>
-  );
-}
 
-function Crest({ team, size = 22 }) {
-  // Escudo do club desde /public/escudos/{k}.png; placeholder monograma se falta.
-  const [ok, setOk] = useState(true);
-  if (ok && team.k) {
-    return (
-      <img src={`/escudos/${team.k}.png`} alt={team.n} onError={() => setOk(false)}
-        className="shrink-0" style={{ width: size, height: size, objectFit: "contain" }} />
-    );
-  }
-  const light = ["#e0b000","#ffffff"].includes(team.c);
-  return (
-    <span className="grid shrink-0 place-items-center rounded-full font-bold"
-      style={{ width: size, height: size, backgroundColor: team.c, color: light ? "#111" : "#fff", fontSize: size * 0.36 }}>
-      {team.s}
-    </span>
-  );
-}
 function FormDots({ form }) {
   const c = { W: "#1a8a4a", D: "#e0a500", L: "#c0392b" };
   return <span className="inline-flex gap-1">{form.map((r, i) => <span key={i} title={r} className="h-2 w-2 rounded-full" style={{ backgroundColor: c[r] }} />)}</span>;
@@ -268,17 +213,6 @@ function Bar({ value, color }) {
   return <div className="h-2.5 w-full overflow-hidden rounded bg-neutral-200"><div className="h-full rounded transition-all" style={{ width: `${Math.min(100, value)}%`, backgroundColor: color }} /></div>;
 }
 
-/* Estado de carga discreto (mentres o backend esperta ou responde). */
-function Loading({ text }) {
-  return (
-    <div className="flex flex-col items-center justify-center gap-3 rounded-lg border border-neutral-200 bg-white py-16 text-neutral-400">
-      <div className="animate-pulse">
-        <BrandCrest size={48} />
-      </div>
-      {text && <span className="text-sm">{text}</span>}
-    </div>
-  );
-}
 
 /* Cabeceira de táboa clicable para ordenar. Amosa ▲/▼ na columna activa. */
 function SortTh({ col, label, sort, onClick, bold, title }) {
@@ -309,6 +243,11 @@ export default function App() {
     return () => window.removeEventListener("hashchange", onHash);
   }, []);
 
+  // Desde Scouting: a ficha do equipo ábrese arriba e, ao volver, queda onde estabas.
+  const scrollScout = useRef(0);
+  const abrirEquipo = (slug) => { scrollScout.current = window.scrollY; setTeamSlug(slug); window.scrollTo(0, 0); };
+  const pecharEquipo = () => { setTeamSlug(null); if (section === "scout") requestAnimationFrame(() => window.scrollTo(0, scrollScout.current)); };
+
   // Páxina de admin OCULTA: só accesible engadindo #admin á URL. Non hai enlace
   // visible na web. Protexida por login (usuario/contrasinal do backend).
   if (isAdmin) return <AdminPanel t={t} onExit={() => { window.location.hash = ""; setIsAdmin(false); }} />;
@@ -321,6 +260,7 @@ export default function App() {
     ["hub", t.nav.hub, "◆"],
     ["once", t.nav.once, "⬡"],
     ["squad", t.nav.squad, "◫"],
+    ["scout", t.nav.scout, "⌖"],
   ];
 
   return (
@@ -383,7 +323,7 @@ export default function App() {
       <main className="min-w-0 flex-1">
         <div className="mx-auto max-w-5xl px-4 py-6 pb-24 sm:px-6 sm:pb-6">
           {teamSlug ? (
-            <TeamProfile t={t} slug={teamSlug} onBack={() => setTeamSlug(null)} />
+            <TeamProfile t={t} slug={teamSlug} onBack={pecharEquipo} backLabel={section === "scout" ? t.tpBackScout : undefined} />
           ) : (
             <>
               {section === "dashboard" && <Dashboard t={t} onTeamClick={setTeamSlug} />}
@@ -395,20 +335,22 @@ export default function App() {
               {section === "squad" && <Squad t={t} />}
             </>
           )}
+          {/* segue montada baixo a ficha dun equipo, para non perder filtros nin gráfica ao volver */}
+          {section === "scout" && <div hidden={!!teamSlug}><Scouting t={t} lang={lang} onTeamClick={abrirEquipo} PlayerDetail={PlayerDetail} /></div>}
           <p className="mt-6 text-center text-xs text-neutral-400">{t.mockNote}</p>
         </div>
       </main>
 
       {/* ---------- barra de navegación inferior (só móbil) ---------- */}
       <nav className="safe-b fixed bottom-0 left-0 right-0 z-20 flex border-t border-neutral-200 bg-white sm:hidden">
-        {nav.map(([k, label, icon]) => {
+        {nav.map(([k, , icon]) => {
           const active = section === k && !teamSlug;
           return (
             <button key={k} onClick={() => { setSection(k); setTeamSlug(null); }}
-              className="tap touch-target flex flex-1 flex-col items-center justify-center gap-0.5 py-1.5"
+              className="tap touch-target-y flex min-w-0 flex-1 flex-col items-center justify-center gap-0.5 py-1.5"
               style={active ? { color: RED } : { color: "#9a9a9a" }}>
               <span className="text-lg leading-none">{icon}</span>
-              <span className="text-[10px] font-medium leading-tight">{label}</span>
+              <span className="text-[10px] font-medium leading-tight">{t.navM[k]}</span>
             </button>
           );
         })}
@@ -1218,7 +1160,7 @@ function TeamPlayers({ t, slug }) {
   );
 }
 
-function TeamProfile({ t, slug, onBack }) {
+function TeamProfile({ t, slug, onBack, backLabel }) {
   const [d, setD] = useState(null);
   useEffect(() => {
     let alive = true;
@@ -1234,7 +1176,7 @@ function TeamProfile({ t, slug, onBack }) {
     return T[k] ? { ...T[k], k } : { n: name, c: "#888", s: (name || "?").slice(0, 3).toUpperCase(), k: s };
   };
   const back = (
-    <button onClick={onBack} className="mb-4 text-xs font-semibold text-neutral-500 hover:text-neutral-900">{t.tpBack}</button>
+    <button onClick={onBack} className="mb-4 text-xs font-semibold text-neutral-500 hover:text-neutral-900">{backLabel || t.tpBack}</button>
   );
   if (!d) return <div>{back}<div className="rounded-lg border border-neutral-200 bg-white p-8 text-center text-neutral-400">···</div></div>;
   if (d.error) return <div>{back}<div className="rounded-lg border border-neutral-200 bg-white p-8 text-center text-neutral-400">—</div></div>;
@@ -2226,8 +2168,7 @@ function EvoChart({ evo }) {
 
 /* ============================================================== PLANTILLA == */
 /* Ficha de xogador: modal cos datos agregados (goles, asist, /90, duelos...). */
-const signed = (v) => (v == null ? "–" : `${v > 0 ? "+" : v < 0 ? "−" : ""}${Math.abs(v).toFixed(1)}`);
-function PlayerDetail({ t, name, title, team, onClose }) {
+function PlayerDetail({ t, name, title, team, onClose, actions }) {
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
   useEffect(() => {
@@ -2269,6 +2210,7 @@ function PlayerDetail({ t, name, title, team, onClose }) {
           <h3 className="text-lg font-black">{title || name}</h3>
           <button onClick={onClose} className="tap text-neutral-400">✕</button>
         </div>
+        {actions}
         {loading ? <Loading text={t.loading} /> : !s ? (
           <p className="py-8 text-center text-sm text-neutral-400">{t.pdNoData || "Aínda non hai estatísticas deste xogador."}</p>
         ) : (
@@ -2428,17 +2370,6 @@ function Squad({ t }) {
 }
 
 /* --------------------------------------------------------- compartidos ---- */
-function SectionHead({ title, sub, action, accent }) {
-  return (
-    <div className="mb-4 flex items-end justify-between">
-      <div>
-        <h1 className="text-xl font-black tracking-tight sm:text-2xl" style={accent ? { color: RED } : undefined}>{title}</h1>
-        {sub && <p className="mt-0.5 text-sm text-neutral-500">{sub}</p>}
-      </div>
-      {action}
-    </div>
-  );
-}
 
 function Legend({ t }) {
   return (

@@ -68,6 +68,7 @@ button, a, [role="button"], select, .tap {
    Aplícase con .touch-target; engade padding transparente sen alterar o deseño. */
 @media (pointer: coarse) {
   .touch-target { min-height: 48px; min-width: 48px; }
+  .touch-target-y { min-height: 48px; }   /* barra inferior: 8 seccións repartidas ao ancho */
   /* botóns e selects xa cómodos de tocar */
   button, select, [role="button"] { min-height: 44px; }
   /* filas clicables de táboas: altura cómoda para o dedo */
