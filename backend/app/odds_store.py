@@ -218,6 +218,46 @@ def delete_ratings_except(jornada: int, keep: list[str]) -> int:
     return len(old)
 
 
+# ------------------------------------------------ oRatings dos 20 equipos -----
+TEAM_RATINGS_TABLE = "team_ratings"
+
+
+def save_team_ratings(rows: list[dict]) -> int:
+    """Garda (upsert) actuacións por equipo e partido: [{jornada, team, event_id, players}]."""
+    if not enabled() or not rows:
+        return 0
+    headers = {**_headers(), "Prefer": "resolution=merge-duplicates,return=minimal"}
+    with httpx.Client(timeout=30) as client:
+        r = client.post(f"{SUPABASE_URL}/rest/v1/{TEAM_RATINGS_TABLE}", json=rows, headers=headers)
+        if r.status_code == 404:
+            raise RuntimeError("falta a táboa team_ratings: executa supabase_team_ratings.sql en Supabase")
+        r.raise_for_status()
+    return len(rows)
+
+
+def load_team_ratings(team: str) -> list[dict]:
+    """Partidos dun equipo: [{jornada, players}]. [] se non hai datos, táboa ou Supabase."""
+    return _get_team_ratings({"select": "jornada,players", "team": f"eq.{team}"})
+
+
+def load_team_ratings_index() -> list[dict]:
+    """Que hai cargado, sen os datos: [{jornada, team, event_id}]."""
+    return _get_team_ratings({"select": "jornada,team,event_id"})
+
+
+def _get_team_ratings(params: dict) -> list[dict]:
+    if not enabled():
+        return []
+    try:
+        with httpx.Client(timeout=20) as client:
+            r = client.get(f"{SUPABASE_URL}/rest/v1/{TEAM_RATINGS_TABLE}", headers=_headers(), params=params)
+            r.raise_for_status()
+            return r.json()
+    except Exception as exc:
+        print(f"[team_ratings] non se puido ler: {exc}")
+        return []
+
+
 # ------------------------------------------------- squad meta (edición admin) --
 SQUAD_TABLE = "squad_meta"
 

@@ -1222,31 +1222,80 @@ def _nome_plantilla(nome: str, squad: list[dict]) -> str:
     return cand.pop() if len(cand) == 1 else nome
 
 
+# nome do equipo en Sofascore → nome do calendario (só os que difiren)
+SOFA_TEAMS = {
+    "Unión Deportiva Ourense": "UD Ourense", "Mérida AD": "AD Mérida",
+    "Deportivo Fabril": "RC Deportivo Fabril", "Cultural Leonesa": "CyD Leonesa",
+    "Racing de Ferrol": "Racing Ferrol", "Mirandés": "CD Mirandés",
+    "Real Unión Club": "Real Unión", "Unionistas de Salamanca CF": "Unionistas",
+}
+
+
 def _save_ratings_completos(raw: str, user: dict):
-    """Extracto completo do script: un ou varios partidos dunha vez. Pódese repetir sen duplicar."""
+    """
+    Extracto completo do script: un ou varios partidos, dun ou dos dous equipos. Pódese
+    repetir sen duplicar. A UDO gárdase ademais en player_ratings (cos nomes da plantilla).
+    """
     from . import odds_store
     from . import orating as _or
     try:
-        matches = _or.parse_completo(raw)
+        entradas = _or.parse_completo(raw)
     except (ValueError, KeyError, TypeError) as exc:
         raise HTTPException(400, f"Extracto non válido: {exc}")
-    squad = get_squad()
+    descoñecidos, filas, udo = set(), [], []
+    for e in entradas:
+        nome = e["team"]
+        equipo = SOFA_TEAMS.get(nome, nome) if nome else "UD Ourense"
+        if equipo not in SLUG_BY_NAME:
+            descoñecidos.add(nome)
+            continue
+        if nome:
+            filas.append({"jornada": e["jornada"], "team": equipo, "event_id": e["event_id"],
+                          "players": [{"id": p.get("id"), "name": p["name"], "pos": p["pos"],
+                                       "mins": p["mins"], "s": p["s"]} for p in e["players"]]})
+        if equipo == "UD Ourense":
+            udo.append(e)
     saved = 0
     try:
-        for mt in matches:
-            for p in mt["players"]:
+        squad = get_squad() if udo else []
+        for e in udo:
+            for p in e["players"]:
                 p["name"] = _nome_plantilla(p["name"], squad)
-            saved += odds_store.save_ratings(mt["jornada"], mt["players"])
-            odds_store.delete_ratings_except(mt["jornada"], [p["name"] for p in mt["players"]])
+            saved += odds_store.save_ratings(e["jornada"], e["players"])
+            odds_store.delete_ratings_except(e["jornada"], [p["name"] for p in e["players"]])
+        odds_store.save_team_ratings(filas)
     except Exception as exc:
         raise HTTPException(502, f"Erro gardando oRatings en Supabase: {exc}")
     _team_xg_cache_clear()
-    last = max(matches, key=lambda x: x["jornada"])
-    ranked = sorted(last["players"], key=lambda p: -p["oRating"])
-    return {"ok": True, "by": user["username"], "jornada": last["jornada"], "completo": True,
-            "matches": len(matches), "count": sum(len(x["players"]) for x in matches), "saved": saved,
+    last = max(udo, key=lambda x: x["jornada"]) if udo else None
+    ranked = sorted(last["players"], key=lambda p: -p["oRating"]) if last else []
+    return {"ok": True, "by": user["username"], "jornada": last["jornada"] if last else None, "completo": True,
+            "matches": len({(e["jornada"], e["home"], e["away"]) for e in entradas}),
+            "count": sum(len(x["players"]) for x in entradas), "saved": saved, "teams": len(filas),
+            "unknown": sorted(descoñecidos),
             "ratings": [{"name": p["name"], "oRating": p["oRating"], "pos": p["pos"]} for p in ranked],
             "storage": "supabase" if odds_store.enabled() else "sen persistencia (configura Supabase)"}
+
+
+@app.get("/api/admin/ratings-status")
+def admin_ratings_status(user: dict = Depends(require_admin)):
+    """
+    Que partidos xogados teñen xa notas dos dous equipos e cales faltan. `events` son os ids
+    de Sofascore xa cargados: o panel méteos no script para que só lea os que faltan.
+    """
+    from . import odds_store
+    idx = odds_store.load_team_ratings_index()
+    feito = {(r["jornada"], r["team"]) for r in idx}
+    played = load()["played"]
+    ok = lambda m: (m["jornada"], m["home"]) in feito and (m["jornada"], m["away"]) in feito
+    por_evento: dict = {}
+    for r in idx:
+        if r.get("event_id"):
+            por_evento.setdefault(r["event_id"], set()).add(r["team"])
+    return {"played": len(played), "loaded": sum(1 for m in played if ok(m)),
+            "missing": [{"jornada": m["jornada"], "home": m["home"], "away": m["away"]}
+                        for m in sorted(played, key=lambda x: x["jornada"]) if not ok(m)],
+            "events": sorted(e for e, ts in por_evento.items() if len(ts) == 2)}
 
 
 class SquadMetaEntry(BaseModel):
@@ -1341,24 +1390,12 @@ def admin_delete_signing(name: str, user: dict = Depends(require_admin)):
         raise HTTPException(502, f"Erro eliminando: {exc}")
 
 
-@app.get("/api/player/{name}")
-def player_detail(name: str):
+def _stats_xogador(recs: list[dict], partidos_equipo: int) -> dict:
     """
-    Ficha dun xogador: agrega as súas actuacións gardadas en bloques (rendemento, competencia,
-    produción, responsabilidade) e, se hai datos completos, de onde lle sae a nota.
+    Estatísticas de tempada para a ficha. recs: [{jornada, orating, mins, achega, completo,
+    detail}] por orde de xornada. Vale para a UDO e para calquera equipo.
     """
-    from . import odds_store
     from . import orating as _or
-    by_player: dict = {}
-    for r in odds_store.load_ratings():
-        if r.get("detail"):
-            by_player.setdefault(_norm_name(r["player"]), []).append(r)
-    p = next((x for x in get_squad() if _norm_name(x["name"]) == _norm_name(name)), {"name": name})
-    cands = [p["name"], *(p.get("aliases") or [])] + ([p["nick"]] if p.get("nick") else [])
-    recs = sorted(_match_ratings(cands, by_player) or [], key=lambda r: r["jornada"])
-    if not recs:
-        return {"name": name, "games": 0, "stats": None}
-
     t = _or.tempada(recs)
     det = [r["detail"] for r in recs]
     n, mins = len(det), t["mins"] or 1
@@ -1368,8 +1405,6 @@ def player_detail(name: str):
     duels_w, duels_t = tot("duels_won"), tot("duels_tot")
     pct = lambda a, b: round(a / b * 100) if b else None
     p90 = lambda x, d=2: round(x / mins * 90, d)
-    xogados = max((r["jornada"] for rs in by_player.values() for r in rs), default=0)
-    equipo = len({r["jornada"] for rs in by_player.values() for r in rs}) * 90
     stats = {
         "games": n, "minutes": t["mins"], "goals": goals, "assists": assists, "ga": goals + assists,
         "goals_per90": p90(goals), "assists_per90": p90(assists), "ga_per90": p90(goals + assists),
@@ -1380,11 +1415,10 @@ def player_detail(name: str):
         "duels_p90": p90(duels_t, 1),
         "aerial_pct": pct(tot("aerial_won"), tot("aerial_tot")),
         "tackles_pg": round(tot("tackles_won") / n, 1),
-        "avail_pct": pct(t["mins"], equipo),
+        "avail_pct": pct(t["mins"], partidos_equipo * 90),
         "orating_avg": t["nota"], "orating_best": max(r["orating"] for r in recs),
         "orating_worst": min(r["orating"] for r in recs),
-        "achega": t["achega"], "provisional": t["provisional"], "completo": t["completo"],
-        "last_jornada": xogados,
+        "achega": t["achega"], "margin": t["marxe"], "provisional": t["provisional"], "completo": t["completo"],
         "form": [{"jornada": r["jornada"], "oRating": r["orating"], "mins": r.get("mins")} for r in recs],
     }
     cheos = [d for d in det if d.get("s")]
@@ -1399,7 +1433,91 @@ def player_detail(name: str):
             for b_, v in _or.desglose(d).items():
                 suma[b_] = suma.get(b_, 0) + v
         stats["breakdown"] = {k: round(v, 1) + 0.0 for k, v in suma.items()}
-    return {"name": name, "games": n, "stats": stats}
+    return stats
+
+
+def _recs_equipo(filas: list[dict]) -> dict:
+    """Filas de team_ratings → {id do xogador: {name, pos, recs}}. A nota recalcúlase aquí."""
+    from . import orating as _or
+    out: dict = {}
+    for f in sorted(filas, key=lambda x: x["jornada"]):
+        for x in f["players"]:
+            d = _or.expandir(x["name"], x["pos"], x["mins"], x["s"])
+            j = out.setdefault(str(x.get("id") or x["name"]), {"name": x["name"], "pos": {}, "recs": []})
+            j["pos"][x["pos"]] = j["pos"].get(x["pos"], 0) + d["mins"]
+            j["recs"].append({"jornada": f["jornada"], "orating": d["oRating"], "mins": d["mins"],
+                              "achega": d["achega"], "completo": True, "detail": d})
+    for j in out.values():
+        j["pos"] = max(j["pos"], key=j["pos"].get)
+    return out
+
+
+def _equipo_ou_404(slug: str) -> str:
+    name = next((n for n, s in SLUG_BY_NAME.items() if s == slug), None)
+    if not name:
+        raise HTTPException(404, f"Slug desconocido: {slug}")
+    return name
+
+
+@app.get("/api/team/{slug}/players")
+def team_players(slug: str):
+    """Plantel dun equipo con nota e achega de tempada. A UDO sae da súa plantilla (apodos)."""
+    from . import odds_store
+    from . import orating as _or
+    team = _equipo_ou_404(slug)
+    if team == "UD Ourense":
+        pos = {"GK": "G", "DEF": "D", "MED": "M", "DEL": "F"}
+        ps = [{"key": p["name"], "name": p["display"], "pos": pos.get(p.get("pos"), p.get("pos")),
+               "nota": p["oRating"], "achega": p["achega"], "mins": p["mins"], "games": p["games"],
+               "provisional": p["provisional"], "form": p["form"]} for p in get_squad() if p["games"]]
+        xs = [r["jornada"] for r in odds_store.load_ratings()]
+    else:
+        filas = odds_store.load_team_ratings(team)
+        ps, xs = [], [f["jornada"] for f in filas]
+        for key, j in _recs_equipo(filas).items():
+            t = _or.tempada(j["recs"])
+            ps.append({"key": key, "name": j["name"], "pos": j["pos"], "nota": t["nota"], "achega": t["achega"],
+                       "mins": t["mins"], "games": t["partidos"], "provisional": t["provisional"],
+                       "form": [r["orating"] for r in j["recs"][-5:]]})
+    m = sum(p["mins"] for p in ps)
+    return {"team": team, "matches": len(set(xs)), "last": max(xs, default=None),
+            "avg": round(sum(p["nota"] * p["mins"] for p in ps) / m, 1) if m else None,
+            "players": sorted(ps, key=lambda p: (p["provisional"], -p["nota"], -(p["achega"] or 0)))}
+
+
+@app.get("/api/team/{slug}/player/{key}")
+def team_player_detail(slug: str, key: str):
+    """Ficha dun xogador de calquera equipo (key = id de Sofascore; na UDO, o nome)."""
+    from . import odds_store
+    team = _equipo_ou_404(slug)
+    if team == "UD Ourense":
+        return player_detail(key)
+    filas = odds_store.load_team_ratings(team)
+    j = _recs_equipo(filas).get(key)
+    if not j:
+        return {"name": key, "games": 0, "stats": None}
+    return {"name": j["name"], "games": len(j["recs"]), "stats": _stats_xogador(j["recs"], len(filas))}
+
+
+@app.get("/api/player/{name}")
+def player_detail(name: str):
+    """
+    Ficha dun xogador: agrega as súas actuacións gardadas en bloques (rendemento, competencia,
+    produción, responsabilidade) e, se hai datos completos, de onde lle sae a nota.
+    """
+    from . import odds_store
+    by_player: dict = {}
+    for r in odds_store.load_ratings():
+        if r.get("detail"):
+            by_player.setdefault(_norm_name(r["player"]), []).append(r)
+    p = next((x for x in get_squad() if _norm_name(x["name"]) == _norm_name(name)), {"name": name})
+    cands = [p["name"], *(p.get("aliases") or [])] + ([p["nick"]] if p.get("nick") else [])
+    recs = sorted(_match_ratings(cands, by_player) or [], key=lambda r: r["jornada"])
+    if not recs:
+        return {"name": name, "games": 0, "stats": None}
+
+    partidos = len({r["jornada"] for rs in by_player.values() for r in rs})
+    return {"name": name, "games": len(recs), "stats": _stats_xogador(recs, partidos)}
 
 
 @app.get("/api/report/next")

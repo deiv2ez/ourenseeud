@@ -28,15 +28,17 @@ from pathlib import Path
 # leva o signo menos, así que TODOS os pesos son positivos.
 W = {
     # creación e remate
-    "xg": 0.60, "gol_extra": 0.50, "pen": 0.60, "xa": 0.50, "asist_extra": 0.12, "pen_prov": 0.30,
+    "xg": 0.60, "gol_extra": 0.35, "pen": 0.35, "xa": 0.50, "asist_extra": 0.12, "pen_prov": 0.30,
     # balón
     "pase_exp": 0.020, "pase_campo": 0.003, "centro_exp": 0.030, "regate": 0.015, "regate_f": 0.012,
     "conduccion": 0.040, "falta_rec": 0.008, "perdida": 0.012,
     # defensa
     "entrada": 0.025, "superado": 0.015, "intercep": 0.022, "recup": 0.008, "despeje": 0.010,
     "bloqueo": 0.012, "aereo": 0.014, "aereo_p": 0.012, "falta": 0.008,
-    # erros graves
-    "error_tiro": 0.12, "error_gol": 0.45, "pen_com": 0.45, "roja": 0.45,
+    # erros graves e definición: pesan menos do que custan en goles, porque case non se repiten
+    # dun partido a outro. Con 0.45 un penalti mandaba a nota ao percentil 4 da liga; Sofascore
+    # déixao no 24. Con 0.15 queda nese nivel (v3.1)
+    "error_tiro": 0.05, "error_gol": 0.15, "pen_com": 0.15, "roja": 0.15,
     # porteiro
     "parada": 0.50, "porteria": 0.025,
     # o que lle pasou ao equipo mentres el estaba no campo (goles e xG a medias)
@@ -49,6 +51,7 @@ EQ_DEF = {"D": 1.5, "M": 1.0, "F": 0.5, "G": 1.0}
 NOTA_CERO_MIN = 5.0       # nota de quen case non xogou
 K_TEMPADA = 180           # minutos "ficticios" de 5.0 na media de tempada
 MIN_PROVISIONAL = 270     # por debaixo, a nota de tempada é provisional
+SD_PARTIDO = 1.25         # canto varía a nota dun mesmo xogador dun partido a outro (liga)
 
 _CAL_FILE = Path(__file__).resolve().parent.parent / "data" / "orating_calib.json"
 _CAL = None
@@ -181,12 +184,14 @@ def tempada(recs: list[dict]) -> dict:
     """
     v = [r for r in recs if r.get("orating") is not None]
     if not v:
-        return {"nota": None, "achega": None, "mins": 0, "partidos": 0, "provisional": True, "completo": False}
+        return {"nota": None, "achega": None, "mins": 0, "partidos": 0, "marxe": None, "provisional": True, "completo": False}
     mins = sum(r.get("mins") or 0 for r in v)
     nota = (sum((r.get("mins") or 0) * r["orating"] for r in v) + K_TEMPADA * NOTA_CERO_MIN) / (mins + K_TEMPADA)
     ach = [r["achega"] for r in v if r.get("achega") is not None]
+    # marxe de erro (±1 erro típico): con poucos partidos, a media pode moverse isto por azar
+    marxe = SD_PARTIDO * math.sqrt(sum((r.get("mins") or 0) ** 2 for r in v)) / (mins + K_TEMPADA)
     return {"nota": round(nota, 1), "achega": round(sum(ach), 1) + 0.0 if ach else None, "mins": mins,
-            "partidos": len(v), "provisional": mins < MIN_PROVISIONAL,
+            "partidos": len(v), "marxe": round(marxe, 1), "provisional": mins < MIN_PROVISIONAL,
             "completo": all(r.get("completo") for r in v)}
 
 
@@ -266,11 +271,24 @@ def e_completo(raw: str) -> bool:
     return raw.lstrip().startswith("{")
 
 
+def expandir(name: str, pos: str, mins: int, s: dict) -> dict:
+    """Datos completos dun partido → rexistro con nota e cos campos clásicos que usa a ficha."""
+    s = {k: v for k, v in s.items() if v}
+    g = lambda k: int(s.get(k) or 0)
+    return _con_nota({
+        "name": name, "pos": pos, "mins": int(mins),
+        "goals": g("gol"), "assists": g("asi"), "pass_ok": g("pOk"), "pass_tot": g("pTo"),
+        "duels_tot": g("duG") + g("duP"), "duels_won": g("duG"),
+        "aerial_tot": g("aeG") + g("aeP"), "aerial_won": g("aeG"),
+        "tackles_won": g("enO"), "s": s,
+    })
+
+
 def parse_completo(raw: str) -> list[dict]:
     """
     Extracto JSON do script do panel, cun ou varios partidos. Devolve
-    [{jornada, home, away, players:[...]}]. Lanza ValueError se non é o formato esperado.
-    Cada xogador garda tamén os campos clásicos, para que a ficha siga funcionando.
+    [{jornada, home, away, team, event_id, players:[...]}], unha entrada por equipo e partido.
+    `team` é None nos extractos vellos, que só traían a UDO. Lanza ValueError se non é válido.
     """
     try:
         d = json.loads(raw)
@@ -282,14 +300,10 @@ def parse_completo(raw: str) -> list[dict]:
     for mt in d["matches"]:
         players = []
         for x in mt["players"]:
-            s = {k: v for k, v in x["s"].items() if v}
-            g = lambda k: int(s.get(k) or 0)
-            players.append(_con_nota({
-                "name": x["n"], "pos": x["p"], "mins": int(x["m"]),
-                "goals": g("gol"), "assists": g("asi"), "pass_ok": g("pOk"), "pass_tot": g("pTo"),
-                "duels_tot": g("duG") + g("duP"), "duels_won": g("duG"),
-                "aerial_tot": g("aeG") + g("aeP"), "aerial_won": g("aeG"),
-                "tackles_won": g("enO"), "s": s,
-            }))
-        out.append({"jornada": int(mt["j"]), "home": mt["h"], "away": mt["a"], "players": players})
+            p = expandir(x["n"], x["p"], x["m"], x["s"])
+            if x.get("i"):
+                p["id"] = int(x["i"])
+            players.append(p)
+        out.append({"jornada": int(mt["j"]), "home": mt["h"], "away": mt["a"],
+                    "team": mt.get("t"), "event_id": mt.get("e"), "players": players})
     return out
