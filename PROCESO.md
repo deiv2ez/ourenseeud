@@ -288,3 +288,41 @@ Novas FONTES de datos propostas (a valorar):
 Todo o esencial + infraestrutura feito e probado. O usuario só ten que seguir
 DEPLOY.md (clics). Pendente só-usuario: subir a GitHub, chave API-Football, PNG escudos.
 Seccións futuras (ideas guardadas): fichaxes, ex-ourensáns, analíticas avanzadas.
+
+## ✅ oRATING v3 — nota nova, calibrada coa liga enteira (22/12)
+MOTIVO: a v2 non reflectía quen xoga mellor. Champi tiña catro 10 no colista. Medido con 5.293
+actuacións (169 partidos, 20 equipos, X1-X17): a v2 premiaba dar moitos pases, e os pases
+completados case non se relacionan co xG nin cos goles; ademais un medio sacaba 2,1 puntos máis
+que un porteiro só polo posto (7,28 vs 5,15).
+
+COMO FUNCIONA (idea de HQE adaptada): cada acción → goles engadidos/evitados; cada acción unha soa
+vez; pase sobre o esperado segundo a zona; comparación coa media da liga no mesmo rol e minutos;
+escala por percentís reais (5,5 = titular medio do seu posto).
+- NOTA de tempada: media ponderada por minutos + 180' ficticios de 5,0. Provisional se <270'.
+- ACHEGA: goles sobre un substituto (decil 10 dos habituais, 0,125 goles/90). Mide importancia.
+- Dous niveis: completo (extracto JSON) e básico (o que xa había en Supabase).
+  Correlación básico-completo por partido (≥60'): DEL 0,86 · MED 0,80 · DEF 0,66 · POR 0,17.
+
+VALIDACIÓN (notas previas do once → resultado do partido seguinte, 139 partidos X4-X17):
+            v2      v3    v3 básico   Sofascore
+  dif. xG   0,18    0,37    0,29        0,30
+  dif. gol  0,12    0,15    0,15        0,06
+  A mellora en xG é clara (IC90 +0,07/+0,32); en goles NON é concluínte (IC90 −0,10/+0,17).
+  Nota media do equipo vs puntos (Spearman, 20 equipos): v2 0,50 → v3 0,82.
+  Parte da mellora vén do compoñente "equipo" (xG co xogador no campo).
+
+DESCARTADO CON DATOS (non repetir):
+- Optimizar pesos con Sobol (32.768 combinacións, axuste X4-X11, proba X12-X17): canto mellor
+  no axuste, PEOR na proba (corr. −0,86). Os pesos son criterio razoado; NON tocar por un partido.
+- Mesturar coa nota de Sofascore (20/35/50 %): empeora.
+DESCARTADO POR DESEÑO: "max-of-K experts" (en HQE serviu para imitar a fórmula de 2K, non para
+puntuar; cunha unidade común xa non fai falta).
+
+LÍMITES: diferenzas de 0,2-0,3 na nota de tempada non significan nada (a nota é pouco estable
+entre metades da tempada). Sofascore repite tiros en parte dos partidos: elimínanse por xogador+minuto.
+
+BUGS CORRIXIDOS: a ficha sumaba os aéreos dúas veces en "% duelos"; a ficha só atopaba o nome exacto.
+
+FICHEIROS: backend/app/{orating,odds_store,main}.py · backend/data/orating_calib.json (NOVO,
+imprescindible) · backend/scripts/calibrar_orating.py (NOVO) · backend/tests/ (NOVO) ·
+frontend/src/App.jsx · frontend/src/lib/{api,extractor}.js (extractor NOVO). Supabase: sen cambios de táboas.
