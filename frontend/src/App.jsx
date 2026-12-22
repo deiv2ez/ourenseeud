@@ -1,5 +1,6 @@
 import { useState, useMemo, useEffect } from "react";
 import { api } from "./lib/api";
+import { EXTRACTOR } from "./lib/extractor";
 import Lineup from "./Lineup";
 
 /* ============================================================================
@@ -63,7 +64,14 @@ const I18N = {
     deserves: "Merece", morePts: "puntos máis", lessPts: "puntos menos", onPar: "o esperado",
     squadTitle: "Plantilla", all: "Todos", gk: "Porteiros", df: "Defensas", mf: "Medios", fw: "Dianteiros",
     rating: "oRating", value: "Valor", years: "anos",
-    ratingHelp: "oRating: nota propia de rendemento (media da tempada), con datos reais.",
+    ratingHelp: "oRating: nota de rendemento de 0 a 10 comparada con toda a liga; 5,5 é un titular medio do grupo no seu posto. Achega: goles que engade ou evita fronte a un substituto da categoría, contando os minutos. Borde descontinuo: menos de 270 minutos, nota provisional.",
+    contrib: "Achega", provisional: "Provisional", sortBy: "Ordenar", sortNum: "Dorsal", sortRating: "Nota", sortContrib: "Achega",
+    pdPerf: "Rendemento", pdProf: "Competencia", pdProd: "Produción", pdWork: "Responsabilidade", pdWhy: "De onde sae a nota",
+    pdWhyHelp: "Goles sumados ou restados na tempada fronte á media da liga no seu posto.",
+    pdBasic: "Hai partidos só con datos básicos: a nota é unha aproximación.", pdForm: "Partido a partido",
+    pdWorst: "Peor nota", pdAerial: "% aéreos gañ.", pdPass90: "Pases/90", pdDuels90: "Duelos/90", pdAvail: "% dos minutos",
+    pdKey: "Pases clave", pdRecov: "Recup. + intercep.", pdSaves: "Paradas", pdPrevented: "Goles evitados",
+    blk: { ataque: "Ataque", balon: "Balón", defensa: "Defensa", erros: "Erros graves", porteria: "Portería", equipo: "Equipo con el no campo" },
     mockNote: "O noso fútbol a través dos datos · modelo predictivo de eficiencia contextual",
     mdTitle: "Previa da xornada", mdSub: "Predición do modelo para cada partido",
     mdExpected: "Resultado esperado", mdOGoals: "Goles esperados", mdDraw: "Empate", mdProb: "Probabilidades", mdNoData: "Aínda non hai xornada dispoñible.", loading: "Cargando datos…", loadErr: "Non se puideron cargar os datos. Proba a recargar.",
@@ -112,7 +120,14 @@ const I18N = {
     deserves: "Merece", morePts: "puntos más", lessPts: "puntos menos", onPar: "lo esperado",
     squadTitle: "Plantilla", all: "Todos", gk: "Porteros", df: "Defensas", mf: "Medios", fw: "Delanteros",
     rating: "oRating", value: "Valor", years: "años",
-    ratingHelp: "oRating: nota propia de rendimiento (media de temporada), con datos reales.",
+    ratingHelp: "oRating: nota de rendimiento de 0 a 10 comparada con toda la liga; 5,5 es un titular medio del grupo en su puesto. Aporte: goles que añade o evita frente a un sustituto de la categoría, contando los minutos. Borde discontinuo: menos de 270 minutos, nota provisional.",
+    contrib: "Aporte", provisional: "Provisional", sortBy: "Ordenar", sortNum: "Dorsal", sortRating: "Nota", sortContrib: "Aporte",
+    pdPerf: "Rendimiento", pdProf: "Competencia", pdProd: "Producción", pdWork: "Responsabilidad", pdWhy: "De dónde sale la nota",
+    pdWhyHelp: "Goles sumados o restados en la temporada frente a la media de la liga en su puesto.",
+    pdBasic: "Hay partidos solo con datos básicos: la nota es una aproximación.", pdForm: "Partido a partido",
+    pdWorst: "Peor nota", pdAerial: "% aéreos gan.", pdPass90: "Pases/90", pdDuels90: "Duelos/90", pdAvail: "% de los minutos",
+    pdKey: "Pases clave", pdRecov: "Recup. + intercep.", pdSaves: "Paradas", pdPrevented: "Goles evitados",
+    blk: { ataque: "Ataque", balon: "Balón", defensa: "Defensa", erros: "Errores graves", porteria: "Portería", equipo: "Equipo con él en el campo" },
     mockNote: "O noso fútbol a través dos datos · modelo predictivo de eficiencia contextual",
     mdTitle: "Previa de la jornada", mdSub: "Predicción del modelo para cada partido",
     mdExpected: "Resultado esperado", mdOGoals: "Goles esperados", mdDraw: "Empate", mdProb: "Probabilidades", mdNoData: "Aún no hay jornada disponible.", loading: "Cargando datos…", loadErr: "No se pudieron cargar los datos. Prueba a recargar.",
@@ -640,9 +655,11 @@ function AdminPanel({ t, onExit }) {
       const res = await api.adminSetRatings(token, j, ratingsRaw);
       setRatingsOut(res.ratings || []);
       const ctx = udoMatch?.rival ? ` (partido vs ${udoMatch.rival})` : "";
-      setMsg(`✓ Calculados ${res.count} oRatings da xornada ${j}${ctx} (${res.storage}).`);
-    } catch {
-      setMsg("✗ Erro ao calcular os oRatings. Revisa o formato do volcado.");
+      setMsg(res.completo
+        ? `✓ ${res.matches} partidos con datos completos, ${res.count} actuacións (${res.storage}). Abaixo, a X${res.jornada}.`
+        : `✓ Calculados ${res.count} oRatings da xornada ${j}${ctx} (${res.storage}).`);
+    } catch (e) {
+      setMsg(`✗ ${e.message && e.message !== "ratings" ? e.message : "Erro ao calcular os oRatings. Revisa o formato."}`);
     } finally { setBusy(false); }
   };
 
@@ -734,12 +751,20 @@ function AdminPanel({ t, onExit }) {
             <div className="mt-8 border-t border-neutral-200 pt-5">
               <h2 className="mb-1 text-sm font-bold">oRating · plantilla UD Ourense</h2>
               <p className="mb-2 text-xs text-neutral-500">
-                Pega o volcado das estatísticas dos xogadores da UDO (páxina de player stats de
-                Sofascore). Calcúlase o oRating de cada un e gárdase.
+                <b>Datos completos (recomendado):</b> 1) copia o script, 2) abre sofascore.com, preme F12 → Console,
+                pégao e dálle a Intro, 3) preme «Copiar» no cadro que sae e pega aquí. Trae todos os
+                partidos da tempada dunha vez e pódese repetir cada semana sen duplicar nada.
+              </p>
+              <button type="button" onClick={async () => {
+                try { await navigator.clipboard.writeText(EXTRACTOR); setMsg("✓ Script copiado. Pégao na consola de sofascore.com."); }
+                catch { setMsg("✗ O navegador non deixou copiar o script."); }
+              }} className="mb-3 w-full rounded-lg border border-neutral-300 bg-white py-2 text-xs font-bold text-neutral-700">Copiar script de Sofascore</button>
+              <p className="mb-2 text-xs text-neutral-500">
+                Tamén vale o volcado clásico da táboa de xogadores, pero sen xG, paradas nin erros a nota é só aproximada.
               </p>
               {udoMatch && udoMatch.played && (
                 <div className="mb-3 rounded-md bg-neutral-100 px-3 py-2 text-xs text-neutral-600">
-                  Asígnase ao último partido da UDO: <b>J{udoMatch.jornada}</b> · {udoMatch.home} {udoMatch.score?.[0]}-{udoMatch.score?.[1]} {udoMatch.away}
+                  O volcado clásico asígnase ao último partido da UDO: <b>J{udoMatch.jornada}</b> · {udoMatch.home} {udoMatch.score?.[0]}-{udoMatch.score?.[1]} {udoMatch.away}
                 </div>
               )}
               <textarea value={ratingsRaw} onChange={(e) => setRatingsRaw(e.target.value)}
@@ -754,7 +779,7 @@ function AdminPanel({ t, onExit }) {
                   {ratingsOut.map((p, i) => (
                     <div key={i} className="flex items-center justify-between rounded bg-neutral-50 px-2 py-1 text-xs">
                       <span>{p.name} <span className="text-neutral-400">· {p.pos}</span></span>
-                      <span className="tabular-nums font-bold" style={{ color: p.oRating >= 7 ? "#1a8a4a" : p.oRating < 5 ? "#c0392b" : "#666" }}>{p.oRating.toFixed(1)}</span>
+                      <span className="tabular-nums font-bold" style={{ color: ratingColor(p.oRating) }}>{p.oRating.toFixed(1)}</span>
                     </div>
                   ))}
                 </div>
@@ -2089,7 +2114,8 @@ function EvoChart({ evo }) {
 
 /* ============================================================== PLANTILLA == */
 /* Ficha de xogador: modal cos datos agregados (goles, asist, /90, duelos...). */
-function PlayerDetail({ t, name, onClose }) {
+const signed = (v) => (v == null ? "–" : `${v > 0 ? "+" : v < 0 ? "−" : ""}${Math.abs(v).toFixed(1)}`);
+function PlayerDetail({ t, name, title, onClose }) {
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
   useEffect(() => {
@@ -2103,52 +2129,99 @@ function PlayerDetail({ t, name, onClose }) {
   }, [name]);
 
   const s = data?.stats;
-  const metrics = s ? [
-    [t.pdGoals || "Goles", s.goals],
-    [t.pdAssists || "Asistencias", s.assists],
-    [t.pdGA || "G+A", s.ga],
-    [t.pdGoals90 || "Goles/90", s.goals_per90],
-    [t.pdAssists90 || "Asist./90", s.assists_per90],
-    [t.pdGA90 || "G+A/90", s.ga_per90],
-    [t.pdMinGoal || "Min/gol", s.min_per_goal ?? "—"],
-    [t.pdMinutes || "Minutos", s.minutes],
-    [t.pdPassPct || "% pases", s.pass_pct != null ? `${s.pass_pct}%` : "—"],
-    [t.pdPassPg || "Pases/partido", s.passes_pg],
-    [t.pdDuels || "% duelos gañ.", s.duels_won_pct != null ? `${s.duels_won_pct}%` : "—"],
-    [t.pdDuelsPg || "Duelos gañ./part.", s.duels_won_pg],
-    [t.pdTackles || "Entradas/part.", s.tackles_pg],
-    [t.pdORavg || "oRating medio", s.orating_avg ?? "—"],
-    [t.pdORbest || "Mellor oRating", s.orating_best ?? "—"],
+  const pc = (v) => (v != null ? `${v}%` : "—");
+  const nn = (v) => (v == null ? "—" : v);
+  const blocks = s ? [
+    [t.pdProf, [
+      [t.pdPassPct, pc(s.pass_pct)], [t.pdDuels, pc(s.duels_won_pct)], [t.pdAerial, pc(s.aerial_pct)],
+    ]],
+    [t.pdProd, [
+      [t.pdGoals, s.xg != null ? `${s.goals} (xG ${s.xg.toFixed(1)})` : s.goals],
+      [t.pdAssists, s.xa != null ? `${s.assists} (xA ${s.xa.toFixed(1)})` : s.assists],
+      [t.pdGA90, s.ga_per90],
+      ...(s.key_passes != null ? [[t.pdKey, s.key_passes], [t.pdRecov, s.recov]] : []),
+      ...(s.saves != null ? [[t.pdSaves, s.saves], [t.pdPrevented, signed(s.goals_prevented)]] : []),
+      [t.pdTackles, s.tackles_pg],
+    ]],
+    [t.pdWork, [
+      [t.pdMinutes, s.minutes], [t.pdAvail, pc(s.avail_pct)], [t.pdPass90, nn(s.passes_p90)], [t.pdDuels90, nn(s.duels_p90)],
+    ]],
   ] : [];
+  const why = s?.breakdown ? Object.entries(s.breakdown).filter(([k, v]) => k !== "porteria" || s.saves != null) : [];
+  const maxWhy = Math.max(0.5, ...why.map(([, v]) => Math.abs(v)));
 
   return (
     <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/40 p-0 sm:items-center sm:p-4" onClick={onClose}>
       <div className="max-h-[85dvh] w-full max-w-md overflow-y-auto rounded-t-2xl bg-white p-5 sm:rounded-2xl" onClick={(e) => e.stopPropagation()}>
         <div className="mb-3 flex items-center justify-between">
-          <h3 className="text-lg font-black">{name}</h3>
+          <h3 className="text-lg font-black">{title || name}</h3>
           <button onClick={onClose} className="tap text-neutral-400">✕</button>
         </div>
         {loading ? <Loading text={t.loading} /> : !s ? (
           <p className="py-8 text-center text-sm text-neutral-400">{t.pdNoData || "Aínda non hai estatísticas deste xogador."}</p>
         ) : (
           <>
-            <div className="mb-3 flex items-center gap-3">
-              <div className="grid h-14 w-14 place-items-center rounded-xl text-xl font-black text-white" style={{ backgroundColor: ratingColor(s.orating_avg) }}>
+            {/* rendemento: calidade (nota) e importancia (achega), por separado */}
+            <div className="mb-4 grid grid-cols-[auto_1fr_1fr] items-center gap-3">
+              <div className="grid h-16 w-16 place-items-center rounded-xl text-2xl font-black text-white"
+                style={{ backgroundColor: ratingColor(s.orating_avg), outline: s.provisional ? "2px dashed #a3a3a3" : "none", outlineOffset: 2 }}>
                 {s.orating_avg != null ? s.orating_avg.toFixed(1) : "–"}
               </div>
-              <div className="text-xs text-neutral-500">
-                <div><b>{s.games}</b> {t.pdGames || "partidos"}</div>
-                <div>{s.minutes} {t.pdMin || "min"}</div>
+              <div>
+                <div className="text-[10px] uppercase text-neutral-500">{t.contrib}</div>
+                <div className="text-xl font-black tabular-nums">{signed(s.achega)}</div>
+              </div>
+              <div className="text-xs tabular-nums text-neutral-500">
+                <div><b>{s.games}</b> {t.pdGames}{s.provisional ? ` · ${t.provisional}` : ""}</div>
+                <div>{t.pdORbest}: <b>{s.orating_best?.toFixed(1)}</b></div>
+                <div>{t.pdWorst}: <b>{s.orating_worst?.toFixed(1)}</b></div>
               </div>
             </div>
-            <div className="grid grid-cols-2 gap-2">
-              {metrics.map(([label, val]) => (
-                <div key={label} className="rounded-lg bg-neutral-50 px-3 py-2">
-                  <div className="text-[10px] uppercase text-neutral-400">{label}</div>
-                  <div className="text-base font-bold tabular-nums">{val}</div>
+
+            <h4 className="mb-1 text-xs font-bold text-neutral-700">{t.pdForm}</h4>
+            <div className="scroll-x mb-4 flex gap-1 pb-1">
+              {s.form.map((f) => (
+                <div key={f.jornada} className="shrink-0 text-center">
+                  <div className="grid h-7 w-8 place-items-center rounded text-[11px] font-bold tabular-nums text-white" style={{ backgroundColor: ratingColor(f.oRating) }}>{f.oRating?.toFixed(1)}</div>
+                  <div className="text-[9px] tabular-nums text-neutral-500">{t.tpJ}{f.jornada}</div>
+                  <div className="text-[9px] tabular-nums text-neutral-400">{f.mins}'</div>
                 </div>
               ))}
             </div>
+
+            {why.length > 0 && (
+              <div className="mb-4">
+                <h4 className="text-xs font-bold text-neutral-700">{t.pdWhy}</h4>
+                <p className="mb-2 text-[11px] text-neutral-500">{t.pdWhyHelp}</p>
+                {why.map(([k, v]) => (
+                  <div key={k} className="grid grid-cols-[8.5rem_1fr_2.5rem] items-center gap-2 py-0.5 text-xs">
+                    <span className="text-neutral-600">{t.blk[k]}</span>
+                    <span className="relative h-2.5 rounded bg-neutral-100">
+                      <span className="absolute inset-y-0 left-1/2 w-px bg-neutral-300" />
+                      <span className="absolute inset-y-0 rounded" style={{
+                        width: `${(Math.abs(v) / maxWhy) * 50}%`, [v < 0 ? "right" : "left"]: "50%",
+                        backgroundColor: v < 0 ? "#c0392b" : "#1a8a4a" }} />
+                    </span>
+                    <span className="text-right font-bold tabular-nums">{signed(v)}</span>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            {blocks.map(([head, metrics]) => (
+              <div key={head} className="mb-3">
+                <h4 className="mb-1 text-xs font-bold text-neutral-700">{head}</h4>
+                <div className="grid grid-cols-2 gap-x-4">
+                  {metrics.map(([label, val]) => (
+                    <div key={label} className="flex items-baseline justify-between border-b border-neutral-100 py-1.5 text-xs">
+                      <span className="text-neutral-500">{label}</span>
+                      <span className="font-bold tabular-nums">{val}</span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            ))}
+            {!s.completo && <p className="text-[11px] text-neutral-500">{t.pdBasic}</p>}
           </>
         )}
       </div>
@@ -2160,6 +2233,7 @@ function Squad({ t }) {
   const [filter, setFilter] = useState("all");
   const [players, setPlayers] = useState(null);   // null = cargando (nada de mock)
   const [selected, setSelected] = useState(null);
+  const [sort, setSort] = useState("rating");
 
   useEffect(() => {
     let alive = true;
@@ -2181,7 +2255,14 @@ function Squad({ t }) {
   const POS = { GK: "POR", POR: "POR", DEF: "DEF", DF: "DFC", LI: "LI", LD: "LD", MED: "MED", MC: "MC", MCO: "MCO", DEL: "DEL", EI: "EI", ED: "ED", DC: "DC" };
   const rc = ratingColor;
   const fmtMV = (v) => (v == null ? "—" : `${Math.round(v / 1000)} mil €`);
-  const list = players === null ? [] : (filter === "all" ? players : players.filter((p) => GROUP[p.pos] === filter));
+  // provisionais e sen nota, sempre ao final ao ordenar por nota
+  const key = {
+    num: (p) => p.dorsal ?? 999,
+    rating: (p) => (p.oR == null ? 200 : (p.provisional ? 100 : 0) - p.oR),
+    contrib: (p) => (p.achega == null ? 999 : -p.achega),
+  }[sort];
+  const list = players === null ? [] : (filter === "all" ? players : players.filter((p) => GROUP[p.pos] === filter))
+    .slice().sort((a, b) => key(a) - key(b) || (b.achega ?? -99) - (a.achega ?? -99));
   const tabs = [["all", t.all], ["gk", t.gk], ["df", t.df], ["mf", t.mf], ["fw", t.fw]];
 
   return (
@@ -2194,10 +2275,17 @@ function Squad({ t }) {
             style={filter === k ? { backgroundColor: RED } : undefined}>{label}</button>
         ))}
       </div>
+      <div className="mb-4 flex flex-wrap items-center gap-1 text-xs">
+        <span className="mr-1 text-neutral-500">{t.sortBy}:</span>
+        {[["rating", t.sortRating], ["contrib", t.sortContrib], ["num", t.sortNum]].map(([k, label]) => (
+          <button key={k} onClick={() => setSort(k)} aria-pressed={sort === k}
+            className={`tap rounded-md px-3 py-1.5 font-medium ${sort === k ? "bg-neutral-800 text-white" : "text-neutral-600 hover:bg-neutral-100"}`}>{label}</button>
+        ))}
+      </div>
       {players === null ? <Loading text={t.loading} /> : (
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">
         {list.map((p) => (
-          <div key={p.name} onClick={() => setSelected(p.name)}
+          <div key={p.name} onClick={() => setSelected(p)}
             className="tap relative cursor-pointer overflow-hidden rounded-xl border border-neutral-200 bg-white p-3 transition hover:shadow-md">
             <div className="absolute inset-x-0 top-0 h-1" style={{ backgroundColor: RED }} />
             <div className="mb-2 flex items-start justify-between">
@@ -2205,20 +2293,22 @@ function Squad({ t }) {
                 <span className="text-2xl font-black tabular-nums">{p.dorsal ?? "–"}</span>
                 <span className="rounded bg-neutral-100 px-1.5 py-0.5 text-[9px] font-bold uppercase text-neutral-500">{POS[p.pos] || p.pos}</span>
               </div>
-              <span className="grid h-9 w-9 place-items-center rounded-lg text-sm font-black text-white" style={{ backgroundColor: rc(p.oR) }}>{p.oR != null ? p.oR.toFixed(1) : "–"}</span>
+              <span className="grid h-9 w-9 place-items-center rounded-lg text-sm font-black text-white" title={p.oR != null && p.provisional ? t.provisional : undefined}
+                style={{ backgroundColor: rc(p.oR), outline: p.oR != null && p.provisional ? "2px dashed #a3a3a3" : "none", outlineOffset: 2 }}>{p.oR != null ? p.oR.toFixed(1) : "–"}</span>
             </div>
             <h4 className="truncate text-sm font-bold leading-tight">{p.display || p.name}</h4>
             <div className="mt-0.5 text-xs text-neutral-500">
               {p.born ? `${2026 - p.born} ${t.years} · ` : ""}{p.nat}
             </div>
             {p.note && <div className="mt-1.5 line-clamp-2 text-[11px] italic text-neutral-500">"{p.note}"</div>}
-            {p.games > 0 && <div className="mt-2 border-t border-neutral-100 pt-1.5 text-xs"><span className="text-neutral-400">{t.games || "Partidos"}: </span><span className="font-semibold text-neutral-700">{p.games}</span></div>}
+            {p.games > 0 && <div className="mt-2 border-t border-neutral-100 pt-1.5 text-xs"><span className="text-neutral-400">{t.games || "Partidos"}: </span><span className="font-semibold text-neutral-700">{p.games}</span>
+              {p.achega != null && <span className="float-right"><span className="text-neutral-400">{t.contrib}: </span><span className="font-semibold tabular-nums text-neutral-700">{signed(p.achega)}</span></span>}</div>}
           </div>
         ))}
       </div>
       )}
       <p className="mt-4 text-xs text-neutral-400">{t.ratingHelp}</p>
-      {selected && <PlayerDetail t={t} name={selected} onClose={() => setSelected(null)} />}
+      {selected && <PlayerDetail t={t} name={selected.name} title={selected.display} onClose={() => setSelected(null)} />}
     </div>
   );
 }
