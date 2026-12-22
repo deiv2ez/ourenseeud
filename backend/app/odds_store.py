@@ -240,6 +240,11 @@ def load_team_ratings(team: str) -> list[dict]:
     return _get_team_ratings({"select": "jornada,players", "team": f"eq.{team}"})
 
 
+def load_all_team_ratings() -> list[dict]:
+    """Todos os partidos dos 20 equipos: [{jornada, team, event_id, players}]."""
+    return _get_team_ratings({"select": "jornada,team,event_id,players"})
+
+
 def load_team_ratings_index() -> list[dict]:
     """Que hai cargado, sen os datos: [{jornada, team, event_id}]."""
     return _get_team_ratings({"select": "jornada,team,event_id"})

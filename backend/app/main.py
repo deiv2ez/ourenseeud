@@ -26,6 +26,7 @@ from functools import lru_cache
 
 from fastapi import FastAPI, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.middleware.gzip import GZipMiddleware
 from pydantic import BaseModel
 
 from .store import load as _store_load, NAMES, SLUG_BY_NAME, match_key
@@ -46,6 +47,7 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+app.add_middleware(GZipMiddleware, minimum_size=2000)   # a liga enteira (Scouting) viaxa comprimida
 
 
 # ------------------------------------------------------------- utilidades ----
@@ -619,10 +621,12 @@ def team_profile(slug: str):
 # caché do análise Gemini por (slug, nº de partidos con stats) para non repetir
 # a chamada en cada visita. Renóvase cando entran novas estatísticas.
 _xg_cache: dict = {}
+_scouting_cache: dict = {}   # {"t": instante, "data": resposta}
 
 def _team_xg_cache_clear():
-    """Limpa a caché de análises xG (ao entrar novos datos)."""
+    """Limpa as cachés de análise xG e de Scouting (ao entrar novos datos)."""
     _xg_cache.clear()
+    _scouting_cache.clear()
 
 def _team_xg_block(name: str, data: dict, slug: str) -> dict | None:
     """
@@ -973,6 +977,7 @@ def admin_set_result(payload: ResultEntry, user: dict = Depends(require_admin)):
         raise
     except Exception as exc:
         raise HTTPException(502, f"Erro gardando o resultado: {exc}")
+    _scouting_cache.clear()
     _cached_sim.cache_clear()
     return {"ok": True, "by": user["username"], "match": f"{payload.home} vs {payload.away}",
             "status": payload.status}
@@ -1508,6 +1513,36 @@ def team_player_detail(slug: str, key: str):
     if not j:
         return {"name": key, "games": 0, "stats": None}
     return {"name": j["name"], "games": len(j["recs"]), "stats": _stats_xogador(j["recs"], len(filas))}
+
+
+@app.get("/api/scouting")
+def scouting():
+    """
+    Todos os xogadores e equipos do grupo con totais de tempada (sección Scouting). Gárdase en
+    memoria: bórrase ao cargar datos no panel e, por se acaso, caduca aos 30 minutos.
+    """
+    import time
+    from . import odds_store
+    from . import scouting as _sc
+    if _scouting_cache and time.time() - _scouting_cache["t"] < 1800:
+        return _scouting_cache["data"]
+    por_equipo: dict = {}
+    for f in odds_store.load_all_team_ratings():
+        if f["team"] in SLUG_BY_NAME:
+            por_equipo.setdefault(f["team"], []).append(f)
+    squad = get_squad()
+    alcume = {p["name"]: p["display"] for p in squad}
+
+    def nomear(team, key, name):
+        if team != "UD Ourense":
+            return key, name
+        n = _nome_plantilla(name, squad)
+        return n, alcume.get(n, n)
+
+    data = _sc.montar(por_equipo, load()["played"], odds_store.load_stats(), SLUG_BY_NAME, _recs_equipo, nomear)
+    if data["players"]:
+        _scouting_cache.update(t=time.time(), data=data)
+    return data
 
 
 @app.get("/api/player/{name}")
