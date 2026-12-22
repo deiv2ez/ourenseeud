@@ -169,7 +169,9 @@ def save_ratings(jornada: int, players: list[dict]) -> int:
 
 def load_ratings() -> list[dict]:
     """
-    Le todos os oRatings gardados. Devolve lista de {jornada, player, orating, pos, mins}.
+    Le todas as actuacións gardadas: lista de {jornada, player, orating, pos, mins, detail,
+    achega, completo}. A nota NON se le gardada: recalcúlase sempre desde `detail` coa
+    fórmula actual, así un cambio de fórmula non obriga a volver pegar nada.
     Se non hai Supabase, [].
     """
     if not enabled():
@@ -182,24 +184,38 @@ def load_ratings() -> list[dict]:
             r = client.get(url, headers=_headers())
             r.raise_for_status()
             rows = r.json()
-        # RECALCULAR o oRating desde o `detail` coa fórmula ACTUAL (v2). Así os cambios
-        # na fórmula aplícanse sen ter que volver pegar os volcados. Se non hai detail
-        # válido, mantense o valor gardado.
-        for row in rows:
-            det = row.get("detail")
-            if isinstance(det, str):
-                try:
-                    det = _json.loads(det)
-                except Exception:
-                    det = None
-            if isinstance(det, dict) and "pass_ok" in det:
-                try:
-                    row["orating"] = _or.orating(det)
-                except Exception:
-                    pass
-        return rows
     except Exception:
         return []
+    for row in rows:
+        det = row.get("detail")
+        if isinstance(det, str):
+            try:
+                det = _json.loads(det)
+            except Exception:
+                det = None
+        row["detail"] = det if isinstance(det, dict) else None
+        row["achega"], row["completo"] = None, False
+        if row["detail"] and "pass_ok" in row["detail"]:
+            try:
+                row["orating"] = _or.orating(det)
+                row["achega"] = _or.achega(det)
+                row["completo"] = bool(det.get("s"))
+            except Exception as exc:
+                print(f"[orating] non se puido recalcular {row.get('player')} X{row.get('jornada')}: {exc}")
+    return rows
+
+
+def delete_ratings_except(jornada: int, keep: list[str]) -> int:
+    """Borra da xornada as filas de xogadores que non están en `keep` (nomes vellos/duplicados)."""
+    if not enabled() or not keep:
+        return 0
+    old = [r["player"] for r in load_ratings() if r["jornada"] == jornada and r["player"] not in keep]
+    with httpx.Client(timeout=15) as client:
+        for name in old:
+            r = client.delete(f"{SUPABASE_URL}/rest/v1/{RATINGS_TABLE}", headers=_headers(),
+                              params={"jornada": f"eq.{jornada}", "player": f"eq.{name}"})
+            r.raise_for_status()
+    return len(old)
 
 
 # ------------------------------------------------- squad meta (edición admin) --

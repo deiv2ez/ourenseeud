@@ -786,14 +786,12 @@ def get_squad():
         return _match_ratings(candidates, by_player)
 
     def apply_ratings(p):
-        recs = find_ratings(p)
-        if recs:
-            vals = [x["orating"] for x in recs if x.get("orating") is not None]
-            p["oRating"] = round(sum(vals) / len(vals), 1) if vals else None
-            p["games"] = len(vals)
-            p["form"] = [x["orating"] for x in sorted(recs, key=lambda x: x["jornada"])[-5:]]
-        else:
-            p["oRating"], p["games"], p["form"] = None, 0, []
+        from .orating import tempada
+        recs = find_ratings(p) or []
+        t = tempada(recs)
+        p["oRating"], p["games"] = t["nota"], t["partidos"]
+        p["achega"], p["mins"], p["provisional"] = t["achega"], t["mins"], t["provisional"]
+        p["form"] = [x["orating"] for x in sorted(recs, key=lambda x: x["jornada"])[-5:]]
         p.pop("match_ratings", None)
         return p
 
@@ -1182,8 +1180,10 @@ def admin_set_ratings(payload: RatingsUpload, user: dict = Depends(require_admin
     cada un e gárdao (Supabase). Só admin. É unha capa de análise (non toca o motor).
     """
     from . import odds_store
-    from .orating import parse_lineup
-    players = parse_lineup(payload.raw)
+    from . import orating as _or
+    if _or.e_completo(payload.raw):
+        return _save_ratings_completos(payload.raw, user)
+    players = _or.parse_lineup(payload.raw)
     if not players:
         raise HTTPException(400, "Non se puido parsear ningún xogador do volcado.")
     saved = 0
@@ -1193,8 +1193,58 @@ def admin_set_ratings(payload: RatingsUpload, user: dict = Depends(require_admin
         raise HTTPException(502, f"Erro gardando oRatings en Supabase: {exc}")
     _team_xg_cache_clear()
     ranked = sorted(players, key=lambda p: -p["oRating"])
-    return {"ok": True, "by": user["username"], "jornada": payload.jornada,
+    return {"ok": True, "by": user["username"], "jornada": payload.jornada, "completo": False,
             "count": len(players), "saved": saved,
+            "ratings": [{"name": p["name"], "oRating": p["oRating"], "pos": p["pos"]} for p in ranked],
+            "storage": "supabase" if odds_store.enabled() else "sen persistencia (configura Supabase)"}
+
+
+def _nome_plantilla(nome: str, squad: list[dict]) -> str:
+    """
+    Nome de Sofascore → nome da plantilla, para non crear filas duplicadas. Exacto (sen
+    acentos) primeiro; se non, un nome contido no outro ("Diego Tejón" ⊂ "Diego Tejon
+    Naves"), só se hai UN candidato. Se non se atopa, queda o de Sofascore.
+    """
+    import unicodedata
+
+    def toks(x):
+        x = unicodedata.normalize("NFKD", x or "").encode("ascii", "ignore").decode().lower()
+        return frozenset(x.replace(".", " ").replace("-", " ").split())
+
+    alvo = toks(nome)
+    formas = [(p["name"], [toks(x) for x in [p["name"], p.get("nick"), *(p.get("aliases") or [])] if x])
+              for p in squad]
+    for name, fs in formas:
+        if alvo in fs:
+            return name
+    cand = {name for name, fs in formas for f in fs
+            if min(len(f), len(alvo)) >= 2 and (f <= alvo or alvo <= f)}
+    return cand.pop() if len(cand) == 1 else nome
+
+
+def _save_ratings_completos(raw: str, user: dict):
+    """Extracto completo do script: un ou varios partidos dunha vez. Pódese repetir sen duplicar."""
+    from . import odds_store
+    from . import orating as _or
+    try:
+        matches = _or.parse_completo(raw)
+    except (ValueError, KeyError, TypeError) as exc:
+        raise HTTPException(400, f"Extracto non válido: {exc}")
+    squad = get_squad()
+    saved = 0
+    try:
+        for mt in matches:
+            for p in mt["players"]:
+                p["name"] = _nome_plantilla(p["name"], squad)
+            saved += odds_store.save_ratings(mt["jornada"], mt["players"])
+            odds_store.delete_ratings_except(mt["jornada"], [p["name"] for p in mt["players"]])
+    except Exception as exc:
+        raise HTTPException(502, f"Erro gardando oRatings en Supabase: {exc}")
+    _team_xg_cache_clear()
+    last = max(matches, key=lambda x: x["jornada"])
+    ranked = sorted(last["players"], key=lambda p: -p["oRating"])
+    return {"ok": True, "by": user["username"], "jornada": last["jornada"], "completo": True,
+            "matches": len(matches), "count": sum(len(x["players"]) for x in matches), "saved": saved,
             "ratings": [{"name": p["name"], "oRating": p["oRating"], "pos": p["pos"]} for p in ranked],
             "storage": "supabase" if odds_store.enabled() else "sen persistencia (configura Supabase)"}
 
@@ -1294,79 +1344,61 @@ def admin_delete_signing(name: str, user: dict = Depends(require_admin)):
 @app.get("/api/player/{name}")
 def player_detail(name: str):
     """
-    Detalle dun xogador para a súa ficha: agrega TODAS as estatísticas gardadas dos
-    seus partidos (goles, asistencias, minutos, pases, duelos...) e deriva métricas
-    (goles/90, asist/90, % pases, % duelos gañados, oRating medio, forma...).
+    Ficha dun xogador: agrega as súas actuacións gardadas en bloques (rendemento, competencia,
+    produción, responsabilidade) e, se hai datos completos, de onde lle sae a nota.
     """
     from . import odds_store
-    import json as _json
-    import urllib.parse
-    ratings = odds_store.load_ratings()
-
-    def norm(s):
-        return (s or "").lower().strip()
-
-    # recoller as filas detalladas do xogador (o campo 'detail' garda o parse completo)
-    mine = []
-    if odds_store.enabled():
-        # pedimos o detalle completo (non só o resumo de load_ratings)
-        try:
-            import httpx
-            url = (f"{odds_store.SUPABASE_URL}/rest/v1/{odds_store.RATINGS_TABLE}"
-                   f"?player=eq.{urllib.parse.quote(name)}"
-                   f"&select=jornada,orating,detail")
-            with httpx.Client(timeout=15) as client:
-                r = client.get(url, headers=odds_store._headers())
-                r.raise_for_status()
-                for row in r.json():
-                    d = row.get("detail")
-                    if isinstance(d, str):
-                        d = _json.loads(d)
-                    if d:
-                        d["jornada"] = row["jornada"]
-                        # recalcular co oRating ACTUAL (v2) desde o detail, non o gardado
-                        from . import orating as _or
-                        try:
-                            d["oRating"] = _or.orating(d) if "pass_ok" in d else row.get("orating")
-                        except Exception:
-                            d["oRating"] = row.get("orating")
-                        mine.append(d)
-        except Exception:
-            mine = []
-
-    if not mine:
+    from . import orating as _or
+    by_player: dict = {}
+    for r in odds_store.load_ratings():
+        if r.get("detail"):
+            by_player.setdefault(_norm_name(r["player"]), []).append(r)
+    p = next((x for x in get_squad() if _norm_name(x["name"]) == _norm_name(name)), {"name": name})
+    cands = [p["name"], *(p.get("aliases") or [])] + ([p["nick"]] if p.get("nick") else [])
+    recs = sorted(_match_ratings(cands, by_player) or [], key=lambda r: r["jornada"])
+    if not recs:
         return {"name": name, "games": 0, "stats": None}
 
-    n = len(mine)
-    tot_min = sum(p.get("mins", 0) for p in mine) or 1
-    goals = sum(p.get("goals", 0) for p in mine)
-    assists = sum(p.get("assists", 0) for p in mine)
-    pass_ok = sum(p.get("pass_ok", 0) for p in mine)
-    pass_tot = sum(p.get("pass_tot", 0) for p in mine)
-    duels_w = sum(p.get("duels_won", 0) + p.get("aerial_won", 0) for p in mine)
-    duels_t = sum(p.get("duels_tot", 0) + p.get("aerial_tot", 0) for p in mine)
-    tackles = sum(p.get("tackles_won", 0) for p in mine)
-    oratings = [p["oRating"] for p in mine if p.get("oRating") is not None]
-
+    t = _or.tempada(recs)
+    det = [r["detail"] for r in recs]
+    n, mins = len(det), t["mins"] or 1
+    tot = lambda k: sum(d.get(k) or 0 for d in det)
+    goals, assists = tot("goals"), tot("assists")
+    # OLLO: o total de duelos de Sofascore XA inclúe os aéreos (non se suman outra vez)
+    duels_w, duels_t = tot("duels_won"), tot("duels_tot")
+    pct = lambda a, b: round(a / b * 100) if b else None
+    p90 = lambda x, d=2: round(x / mins * 90, d)
+    xogados = max((r["jornada"] for rs in by_player.values() for r in rs), default=0)
+    equipo = len({r["jornada"] for rs in by_player.values() for r in rs}) * 90
     stats = {
-        "games": n,
-        "minutes": tot_min,
-        "goals": goals,
-        "assists": assists,
-        "ga": goals + assists,                                   # contribucións
-        "goals_per90": round(goals / tot_min * 90, 2),
-        "assists_per90": round(assists / tot_min * 90, 2),
-        "ga_per90": round((goals + assists) / tot_min * 90, 2),
-        "min_per_goal": round(tot_min / goals) if goals else None,
-        "passes_pg": round(pass_ok / n, 1),
-        "pass_pct": round(pass_ok / pass_tot * 100) if pass_tot else None,
-        "duels_won_pct": round(duels_w / duels_t * 100) if duels_t else None,
-        "duels_won_pg": round(duels_w / n, 1),
-        "tackles_pg": round(tackles / n, 1),
-        "orating_avg": round(sum(oratings) / len(oratings), 1) if oratings else None,
-        "orating_best": max(oratings) if oratings else None,
-        "form": [{"jornada": p["jornada"], "oRating": p.get("oRating")} for p in sorted(mine, key=lambda x: x["jornada"])],
+        "games": n, "minutes": t["mins"], "goals": goals, "assists": assists, "ga": goals + assists,
+        "goals_per90": p90(goals), "assists_per90": p90(assists), "ga_per90": p90(goals + assists),
+        "min_per_goal": round(mins / goals) if goals else None,
+        "passes_pg": round(tot("pass_ok") / n, 1), "pass_pct": pct(tot("pass_ok"), tot("pass_tot")),
+        "passes_p90": p90(tot("pass_tot"), 1),
+        "duels_won_pct": pct(duels_w, duels_t), "duels_won_pg": round(duels_w / n, 1),
+        "duels_p90": p90(duels_t, 1),
+        "aerial_pct": pct(tot("aerial_won"), tot("aerial_tot")),
+        "tackles_pg": round(tot("tackles_won") / n, 1),
+        "avail_pct": pct(t["mins"], equipo),
+        "orating_avg": t["nota"], "orating_best": max(r["orating"] for r in recs),
+        "orating_worst": min(r["orating"] for r in recs),
+        "achega": t["achega"], "provisional": t["provisional"], "completo": t["completo"],
+        "last_jornada": xogados,
+        "form": [{"jornada": r["jornada"], "oRating": r["orating"], "mins": r.get("mins")} for r in recs],
     }
+    cheos = [d for d in det if d.get("s")]
+    if cheos:
+        s = lambda k: sum(d["s"].get(k) or 0 for d in cheos)
+        stats["xg"], stats["xa"], stats["key_passes"] = round(s("xg"), 1), round(s("xa"), 1), int(s("kp"))
+        stats["recov"] = int(s("rec") + s("int"))
+        if any(d.get("pos") == "G" for d in cheos):
+            stats["saves"], stats["goals_prevented"] = int(s("par")), round(s("gpr"), 1)
+        suma: dict = {}
+        for d in cheos:
+            for b_, v in _or.desglose(d).items():
+                suma[b_] = suma.get(b_, 0) + v
+        stats["breakdown"] = {k: round(v, 1) + 0.0 for k, v in suma.items()}
     return {"name": name, "games": n, "stats": stats}
 
 
@@ -1435,22 +1467,24 @@ def report_next(team: str = "UD Ourense"):
             return b["pos"]
         return fallback
 
+    from .orating import tempada
     by_player = {}
     for r in ratings:
         by_player.setdefault(r["player"], []).append(r)
     players = []
     for name, recs in by_player.items():
-        vals = [x["orating"] for x in recs if x.get("orating") is not None]
-        if vals:
+        t = tempada(recs)
+        if t["nota"] is not None:
             last = sorted(recs, key=lambda x: x["jornada"])[-2:]
             players.append({
                 "name": display_name(name),
                 "pos": display_pos(name, recs[-1].get("pos", "—")),
-                "oRating": round(sum(vals) / len(vals), 1),
+                "oRating": t["nota"],
                 "form_txt": " · ".join(str(x["orating"]) for x in last),
-                "_avg": sum(vals) / len(vals),
+                "_avg": t["nota"], "_prov": t["provisional"], "_achega": t["achega"] or 0,
             })
-    players.sort(key=lambda x: -x["_avg"])
+    # primeiro os que teñen minutos abondo; a igual nota, o que máis achega
+    players.sort(key=lambda x: (x["_prov"], -x["_avg"], -x["_achega"]))
 
     pw = round((p["home_win"] if is_home else p["away_win"]) * 100)
     pl = round((p["away_win"] if is_home else p["home_win"]) * 100)
