@@ -99,13 +99,49 @@ def test_desglose_suma_o_valor():
     assert abs(sum(o.desglose(p).values()) - o.valor(p)) < 1e-9
 
 
+def _t(nota, mins, n, ach, equipo=17, pos="M"):
+    return o.tempada([{"orating": nota, "mins": mins, "achega": ach, "pos": pos}] * n, equipo)
+
+
 def test_tempada():
-    t = o.tempada([{"orating": 8.5, "mins": 15, "achega": 0.5}])
-    assert t["provisional"] and t["nota"] < 5.5               # un bo cuarto de hora non fai unha tempada
-    t = o.tempada([{"orating": 7.0, "mins": 90, "achega": 0.3}] * 12)
-    assert not t["provisional"] and t["nota"] > 6.6
-    assert t["marxe"] < o.tempada([{"orating": 7.0, "mins": 90, "achega": 0.3}] * 4)["marxe"]
     assert o.tempada([])["nota"] is None
+    bo = _t(8.5, 15, 1, 0.5)
+    assert bo["provisional"] and bo["nota"] < 5.5             # un bo cuarto de hora non fai unha tempada
+    gran = _t(6.8, 85, 15, 0.38)
+    assert not gran["provisional"] and gran["nota"] > 8       # unha gran tempada vese como tal
+    assert gran["media"] == 6.8                               # e a media dos partidos segue a ser a media
+    assert _t(4.0, 85, 15, -0.1)["nota"] < 4.2
+
+
+def test_tempada_conta_os_minutos():
+    assert _t(6.2, 90, 16, 0.25)["nota"] > _t(6.2, 90, 8, 0.25)["nota"] > _t(6.2, 90, 3, 0.25)["nota"]
+    assert _t(6.2, 90, 16, 0.25)["marxe"] > 0
+
+
+def test_porteiro_menos_extremo_e_penaltis():
+    """Menos evidencia → menos extremo; e parar un penalti non vale coma unha parada normal."""
+    assert _t(6.8, 90, 15, 0.38, pos="G")["nota"] < _t(6.8, 90, 15, 0.38, pos="D")["nota"]
+    sen, con = cero("G", gpr=0.8, pTo=20, pOk=12), cero("G", gpr=0.8, pps=1, pTo=20, pOk=12)
+    assert cero("G", gpr=0, pTo=20, pOk=12) < con < sen
+
+
+def test_accions_defensivas_valen_mais_nos_defensas():
+    v = lambda pos, **k: o.valor({"pos": pos, "mins": 90, "s": k})
+    assert v("D", int=3) - v("D") > 1.4 * (v("M", int=3) - v("M"))
+
+
+def test_tempada_estable_ao_avanzar():
+    """O mesmo nivel e reparto de minutos non pode dar notas disparadas ao comezo de liga."""
+    assert abs(_t(6.2, 90, 17, 0.25, 17)["nota"] - _t(6.2, 90, 34, 0.25, 34)["nota"]) < 1.2
+    assert _t(6.2, 90, 2, 0.25, 2)["nota"] < _t(6.2, 90, 17, 0.25, 17)["nota"]
+
+
+def test_mesmo_xogador():
+    x = lambda n, *js: {"name": n, "recs": [{"jornada": j} for j in js]}
+    assert o.mesmo_xogador(x("Hugo Rios", 1, 2), x("Hugo Ríos Coto", 3))
+    assert not o.mesmo_xogador(x("Hugo Rios", 1, 2), x("Hugo Ríos Coto", 2))          # coincidiron
+    assert not o.mesmo_xogador(x("Álvaro", 1), x("Álvaro Peña", 2))                   # só unha palabra
+    assert not o.mesmo_xogador(x("Rafael Núñez", 1, 5), x("Benjamín Rafael Núñez", 5))
 
 
 def test_parse():
