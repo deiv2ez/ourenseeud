@@ -777,6 +777,7 @@ def get_squad():
     by_player: dict = {}
     for r in ratings:
         by_player.setdefault(norm(r["player"]), []).append(r)
+    partidos = len({r["jornada"] for r in ratings})
     meta_by_name = {norm(m["name"]): m for m in meta_rows}
 
     def find_ratings(p):
@@ -788,7 +789,7 @@ def get_squad():
     def apply_ratings(p):
         from .orating import tempada
         recs = find_ratings(p) or []
-        t = tempada(recs)
+        t = tempada(recs, partidos)
         p["oRating"], p["games"] = t["nota"], t["partidos"]
         p["achega"], p["mins"], p["provisional"] = t["achega"], t["mins"], t["provisional"]
         p["form"] = [x["orating"] for x in sorted(recs, key=lambda x: x["jornada"])[-5:]]
@@ -1396,7 +1397,7 @@ def _stats_xogador(recs: list[dict], partidos_equipo: int) -> dict:
     detail}] por orde de xornada. Vale para a UDO e para calquera equipo.
     """
     from . import orating as _or
-    t = _or.tempada(recs)
+    t = _or.tempada(recs, partidos_equipo)
     det = [r["detail"] for r in recs]
     n, mins = len(det), t["mins"] or 1
     tot = lambda k: sum(d.get(k) or 0 for d in det)
@@ -1416,7 +1417,7 @@ def _stats_xogador(recs: list[dict], partidos_equipo: int) -> dict:
         "aerial_pct": pct(tot("aerial_won"), tot("aerial_tot")),
         "tackles_pg": round(tot("tackles_won") / n, 1),
         "avail_pct": pct(t["mins"], partidos_equipo * 90),
-        "orating_avg": t["nota"], "orating_best": max(r["orating"] for r in recs),
+        "orating_avg": t["nota"], "match_avg": t["media"], "orating_best": max(r["orating"] for r in recs),
         "orating_worst": min(r["orating"] for r in recs),
         "achega": t["achega"], "margin": t["marxe"], "provisional": t["provisional"], "completo": t["completo"],
         "form": [{"jornada": r["jornada"], "oRating": r["orating"], "mins": r.get("mins")} for r in recs],
@@ -1446,10 +1447,20 @@ def _recs_equipo(filas: list[dict]) -> dict:
             j = out.setdefault(str(x.get("id") or x["name"]), {"name": x["name"], "pos": {}, "recs": []})
             j["pos"][x["pos"]] = j["pos"].get(x["pos"], 0) + d["mins"]
             j["recs"].append({"jornada": f["jornada"], "orating": d["oRating"], "mins": d["mins"],
-                              "achega": d["achega"], "completo": True, "detail": d})
-    for j in out.values():
+                              "achega": d["achega"], "completo": True, "detail": d, "pos": x["pos"]})
+    # fichas duplicadas de Sofascore: queda a que ten máis partidos
+    unidos: dict = {}
+    for key, j in sorted(out.items(), key=lambda kv: -len(kv[1]["recs"])):
+        igual = next((k for k in unidos.values() if _or.mesmo_xogador(k, j)), None)
+        if igual:
+            igual["recs"] = sorted(igual["recs"] + j["recs"], key=lambda r: r["jornada"])
+            for p_, m_ in j["pos"].items():
+                igual["pos"][p_] = igual["pos"].get(p_, 0) + m_
+        else:
+            unidos[key] = j
+    for j in unidos.values():
         j["pos"] = max(j["pos"], key=j["pos"].get)
-    return out
+    return unidos
 
 
 def _equipo_ou_404(slug: str) -> str:
@@ -1475,7 +1486,7 @@ def team_players(slug: str):
         filas = odds_store.load_team_ratings(team)
         ps, xs = [], [f["jornada"] for f in filas]
         for key, j in _recs_equipo(filas).items():
-            t = _or.tempada(j["recs"])
+            t = _or.tempada(j["recs"], len(filas))
             ps.append({"key": key, "name": j["name"], "pos": j["pos"], "nota": t["nota"], "achega": t["achega"],
                        "mins": t["mins"], "games": t["partidos"], "provisional": t["provisional"],
                        "form": [r["orating"] for r in j["recs"][-5:]]})
@@ -1586,12 +1597,13 @@ def report_next(team: str = "UD Ourense"):
         return fallback
 
     from .orating import tempada
+    partidos = len({r["jornada"] for r in ratings})
     by_player = {}
     for r in ratings:
         by_player.setdefault(r["player"], []).append(r)
     players = []
     for name, recs in by_player.items():
-        t = tempada(recs)
+        t = tempada(recs, partidos)
         if t["nota"] is not None:
             last = sorted(recs, key=lambda x: x["jornada"])[-2:]
             players.append({

@@ -21,6 +21,7 @@ probouse a optimizalos con 32.768 combinacións de Sobol e sobreaxustaban (ver P
 import json
 import math
 import re
+import unicodedata
 from pathlib import Path
 
 # ---------------------------------------------------------------- pesos --------
@@ -40,7 +41,7 @@ W = {
     # déixao no 24. Con 0.15 queda nese nivel (v3.1)
     "error_tiro": 0.05, "error_gol": 0.15, "pen_com": 0.15, "roja": 0.15,
     # porteiro
-    "parada": 0.50, "porteria": 0.025,
+    "parada": 0.70, "porteria": 0.025,
     # o que lle pasou ao equipo mentres el estaba no campo (goles e xG a medias)
     "equipo": 0.50,
 }
@@ -48,9 +49,20 @@ W = {
 EQ_ATT = {"D": 0.5, "M": 1.0, "F": 1.3, "G": 0.0}
 EQ_DEF = {"D": 1.5, "M": 1.0, "F": 0.5, "G": 1.0}
 
+# As accións defensivas dos defensas ocorren máis preto da propia portería: valen máis.
+# Con x1.5 a nota dos defensas é máis estable e depende menos do equipo; con x2 xa premia
+# de máis aos centrais (v3.3, ver PROCESO.md).
+DEFENSIVAS = ("entrada", "intercep", "recup", "despeje", "bloqueo", "aereo", "aereo_p")
+PESO_DEFENSAS = 1.5
+PENALTI_PARADO = 0.5 * 0.76   # medio crédito: parar un penalti é, en boa parte, azar
+
 NOTA_CERO_MIN = 5.0       # nota de quen case non xogou
-K_TEMPADA = 180           # minutos "ficticios" de 5.0 na media de tempada
+K_MINUTOS = 2.0           # peso dos minutos na nota de tempada (0 = só calidade)
+PESO_GOLES = 0.30         # na nota de tempada: goles achegados fronte a notas de partido
 MIN_PROVISIONAL = 270     # por debaixo, a nota de tempada é provisional
+# Porteiros: o 97 % da súa nota son goles evitados, e en media tempada só ≈25 % diso é sinal
+# (nos xogadores de campo, ≈56 %). A nota de TEMPADA achégase ao 5.5 por √(0.25/0.56).
+EVIDENCIA_PORTEIRO = 0.7
 SD_PARTIDO = 1.25         # canto varía a nota dun mesmo xogador dun partido a outro (liga)
 
 _CAL_FILE = Path(__file__).resolve().parent.parent / "data" / "orating_calib.json"
@@ -74,7 +86,7 @@ def features(p: dict, ep: list, gol90: float) -> dict:
     npxg = max(0.0, g("xg") - 0.79 * g("penT"))
     base = gol90 * m / 90
     por = pos == "G"
-    return {
+    f = {
         "xg": npxg, "gol_extra": g("gol") - g("penG") - npxg, "pen": g("penG") - 0.72 * g("penT"),
         "xa": g("xa"), "asist_extra": g("asi") - g("xa"), "pen_prov": g("penP"),
         "pase_exp": poe, "pase_campo": g("prO") if poe >= 0 else 0.0,
@@ -85,11 +97,15 @@ def features(p: dict, ep: list, gol90: float) -> dict:
         "despeje": g("des"), "bloqueo": g("blo"), "aereo": g("aeG"), "aereo_p": -g("aeP"),
         "falta": -g("fal"), "error_tiro": -g("erT"), "error_gol": -(g("erG") + g("pp")),
         "pen_com": -g("penC"), "roja": -g("roj"),
-        "parada": g("gpr") if por else 0.0,
+        "parada": g("gpr") - PENALTI_PARADO * g("pps") if por else 0.0,
         "porteria": (g("sal") + g("lib") + 0.5 * g("pun")) if por else 0.0,
         "equipo": (EQ_ATT[pos] * ((g("gfC") + g("xfC")) / 2 - base)
                    - EQ_DEF[pos] * ((g("gcC") + g("xcC")) / 2 - base)) / 11,
     }
+    if pos == "D":
+        for k in DEFENSIVAS:
+            f[k] *= PESO_DEFENSAS
+    return f
 
 
 def features_basicas(p: dict) -> dict:
@@ -175,24 +191,78 @@ def achega(p: dict) -> float:
     return valor(p) + calib()["substituto90"] * (p.get("mins") or 0) / 90
 
 
-def tempada(recs: list[dict]) -> dict:
+def bruto_tempada(recs: list[dict], partidos_equipo: int, pos: str) -> tuple[float, float]:
     """
-    Agrega partidos ({orating, mins, achega}) nunha nota de tempada:
-      nota = media ponderada por minutos, con K_TEMPADA minutos ficticios de 5.0, para que
-      un suplente cun gol illado non quede por riba dun titular consistente.
-      achega = suma de goles sobre o substituto → "canto importa" cada xogador.
+    Dúas medidas da tempada, por 90' e respecto do nivel 5.0: (notas de partido, goles).
+    O divisor suma os minutos que puido xogar o equipo: a igual nivel, conta máis quen xogou
+    máis, e quen xogou pouco queda preto do nivel 5.0 dun partido (≈4,6 na escala de tempada).
     """
-    v = [r for r in recs if r.get("orating") is not None]
+    n = max(partidos_equipo, 1)
+    mins = sum(r["mins"] for r in recs)
+    div = mins + K_MINUTOS * 90 * n
+    c = calib()
+    cero, sub = c["cero"][pos] / 90, c["substituto90"] / 90
+    notas = sum(r["mins"] * (r["orating"] - NOTA_CERO_MIN) for r in recs) / div
+    goles = sum((r.get("achega") or 0) - (sub + cero) * r["mins"] for r in recs) / div * 90
+    return notas, goles
+
+
+def tempada(recs: list[dict], partidos_equipo: int | None = None) -> dict:
+    """
+    Agrega partidos ({orating, mins, achega, pos}) nunha nota de tempada con ESCALA PROPIA:
+    compárase coas tempadas dos demais do seu posto, non con partidos soltos (unha media de
+    partidos sempre queda preto do 5 e non distingue unha gran tempada).
+      nota   = 70 % notas de partido + 30 % goles achegados, con peso dos minutos
+      media  = media simple das notas de partido, ponderada por minutos
+      achega = goles sobre o substituto
+      marxe  = ±1 erro típico da nota, na súa escala
+    """
+    v = [{**r, "mins": r.get("mins") or 0} for r in recs if r.get("orating") is not None]
     if not v:
-        return {"nota": None, "achega": None, "mins": 0, "partidos": 0, "marxe": None, "provisional": True, "completo": False}
-    mins = sum(r.get("mins") or 0 for r in v)
-    nota = (sum((r.get("mins") or 0) * r["orating"] for r in v) + K_TEMPADA * NOTA_CERO_MIN) / (mins + K_TEMPADA)
+        return {"nota": None, "media": None, "achega": None, "mins": 0, "partidos": 0, "marxe": None,
+                "provisional": True, "completo": False}
+    mins = sum(r["mins"] for r in v)
+    n = max(partidos_equipo or 0, len(v))
+    peso: dict = {}
+    for r in v:
+        k = r.get("pos") if r.get("pos") in ("G", "D", "M", "F") else "M"
+        peso[k] = peso.get(k, 0) + r["mins"]
+    pos = max(peso, key=peso.get)
+    c = calib()["tempada"]
+    notas, goles = bruto_tempada(v, n, pos)
+    # con poucas xornadas as medias dispersan máis; este factor mantén a escala toda a tempada
+    ancho = math.sqrt(1 - c["ruido"] / c["xornadas"] + c["ruido"] / n)
+    x = ((1 - PESO_GOLES) * notas / c["sd_notas"] + PESO_GOLES * goles / c["sd_goles"]) / ancho
+    anclas = c["anclas"][pos]
+    if pos == "G":
+        medio = next(a for a, y in anclas if y == 5.5)
+        anclas = [[medio + (a - medio) / EVIDENCIA_PORTEIRO, y] for a, y in anclas]
+    nota = _escala(x, anclas)
+    div = mins + K_MINUTOS * 90 * n
+    se = SD_PARTIDO * math.sqrt(sum(r["mins"] ** 2 for r in v)) / div / c["sd_notas"] / ancho
+    marxe = (_escala(x + se, anclas) - _escala(x - se, anclas)) / 2
     ach = [r["achega"] for r in v if r.get("achega") is not None]
-    # marxe de erro (±1 erro típico): con poucos partidos, a media pode moverse isto por azar
-    marxe = SD_PARTIDO * math.sqrt(sum((r.get("mins") or 0) ** 2 for r in v)) / (mins + K_TEMPADA)
-    return {"nota": round(nota, 1), "achega": round(sum(ach), 1) + 0.0 if ach else None, "mins": mins,
-            "partidos": len(v), "marxe": round(marxe, 1), "provisional": mins < MIN_PROVISIONAL,
+    return {"nota": round(nota, 1), "media": round(sum(r["mins"] * r["orating"] for r in v) / mins, 1) if mins else None,
+            "achega": round(sum(ach), 1) + 0.0 if ach else None, "mins": mins, "partidos": len(v),
+            "marxe": round(marxe, 1), "provisional": mins < MIN_PROVISIONAL,
             "completo": all(r.get("completo") for r in v)}
+
+
+def _palabras(nome: str) -> frozenset:
+    x = unicodedata.normalize("NFKD", nome).encode("ascii", "ignore").decode().lower()
+    return frozenset(x.replace(".", " ").replace("-", " ").split())
+
+
+def mesmo_xogador(a: dict, b: dict) -> bool:
+    """
+    Sofascore ás veces abre dúas fichas para a mesma persoa ("Hugo Rios" / "Hugo Ríos Coto").
+    Únense só se son do mesmo equipo, o nome dunha está contido no da outra (con dúas palabras
+    ou máis en común) e NUNCA coincidiron nun partido. a, b: {name, recs:[{jornada}]}.
+    """
+    x, y = _palabras(a["name"]), _palabras(b["name"])
+    if not (x <= y or y <= x) or len(x & y) < 2:
+        return False
+    return not {r["jornada"] for r in a["recs"]} & {r["jornada"] for r in b["recs"]}
 
 
 # ---------------------------------------------------- volcado clásico ----------
