@@ -19,7 +19,7 @@ const PLANTILLA = String.raw`(async () => {
     mal: "unsuccessfulTouch", enO: "wonTackle", sup: "challengeLost", int: "interceptionWon",
     rec: "ballRecovery", des: "totalClearance", blo: "outfielderBlock", aeG: "aerialWon", aeP: "aerialLost",
     duG: "duelWon", duP: "duelLost", erT: "errorLeadToAShot", erG: "errorLeadToAGoal", pp: "ownGoals",
-    penC: "penaltyConceded", penP: "penaltyWon", par: "saves", gpr: "goalsPrevented",
+    penC: "penaltyConceded", penP: "penaltyWon", par: "saves", gpr: "goalsPrevented", pps: "penaltySave",
     sal: "goodHighClaim", lib: "accurateKeeperSweeper", pun: "punches" };
   const r3 = (v) => Math.round(v * 1000) / 1000;
   const partido = (j, e, lin, inc, sm, lado) => {
@@ -53,6 +53,11 @@ const PLANTILLA = String.raw`(async () => {
       for (const i of I) if (i.player && i.player.id === id && i.isHome === casa) {
         if (i.incidentType === "goal" && i.incidentClass === "penalty") { ex.penG++; ex.penT++; }
         if (i.incidentType === "inGamePenalty" && i.incidentClass === "missed") ex.penT++;
+      }
+      // Sofascore ás veces non dá os goles evitados: calcúlanse cos tiros a porta (xGOT − goles)
+      if (p.position === "G" && st.goalsPrevented === undefined) {
+        const aPorta = tiros.filter((t) => t.isHome !== casa && (t.shotType === "goal" || t.shotType === "save") && dentro(minuto(t)));
+        if (aPorta.length) s.gpr = r3(aPorta.reduce((x, t) => x + (t.xgot || 0) - (t.shotType === "goal" ? 1 : 0), 0));
       }
       for (const k in ex) if (ex[k]) s[k] = r3(ex[k]);
       return { i: id, n: p.player.name.replace(/\s+/g, " ").trim(), p: p.position || "M", m: st.minutesPlayed, s };
