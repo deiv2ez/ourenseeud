@@ -326,3 +326,36 @@ BUGS CORRIXIDOS: a ficha sumaba os aéreos dúas veces en "% duelos"; a ficha s�
 FICHEIROS: backend/app/{orating,odds_store,main}.py · backend/data/orating_calib.json (NOVO,
 imprescindible) · backend/scripts/calibrar_orating.py (NOVO) · backend/tests/ (NOVO) ·
 frontend/src/App.jsx · frontend/src/lib/{api,extractor}.js (extractor NOVO). Supabase: sen cambios de táboas.
+
+## ✅ oRATING v3.1 — contraste coas impresións de David (22/12)
+Cada percepción probouse como hipótese en TODA a liga (5.293 actuacións), non retocando partidos soltos.
+
+CAMBIA (hai patrón):
+- Erros graves (penalti, erro que dá gol, gol en propia, vermella): 0,45 → 0,15; erro que dá tiro 0,12 → 0,05.
+  Cinco das notas discutidas (Tejón X6, Samu X13 e X17, Irazu X15, Baldrich X15) levaban ese golpe.
+  Un penalti mandaba a nota ao percentil 4 do seu rol; Sofascore déixao no 24. Case non se repiten entre partidos.
+- Definición (gol_extra) 0,50 → 0,35 e penaltis lanzados 0,60 → 0,35: fallar ocasións é pouco estable.
+- Marxe de erro na ficha (±1 erro típico; un xogador varía 1,25 puntos dun partido a outro).
+RESULTADO: fiabilidade entre metades da tempada 0,23 → 0,30; predición do xG seguinte igual (0,38 → 0,37);
+  gol 0,16 → 0,18; notas de equipo vs puntos 0,82 → 0,81.
+
+NON CAMBIA (probado, sen mellora): aéreos sobre o esperado, máis peso á defensa (x1,5, x2), quitar centros,
+  pases clave aparte, máis peso ao volume, equipo só con xG, forma recente (vida media 3, 5, 8 partidos: peor).
+- Axuste por rival e campo: o efecto existe (casa +0,34; contra a UDO a media é 6,2, contra o Bilbao Athletic 5,1) e baixa un
+  pouco o erro da actuación seguinte, pero empeora a predición do equipo (0,376 → 0,362). Repetir a final de tempada.
+
+DISPERSIÓN: a UDO é o equipo coas notas máis xuntas do grupo (desv. 0,29; o resto 0,30-0,60). NON é por ser un
+  equipo baixo: Arenas, Coria e Unionistas teñen 0,48-0,54. A marxe de cada nota (~0,3) é igual á dispersión do equipo.
+QUE FALTA NOS DATOS: goles anulados, regalos do porteiro que Sofascore non marca como erro (Vizoso X17), marcaxe, posición.
+
+## ✅ NOTAS DOS 20 EQUIPOS (22/12)
+- Ficha de cada equipo: sección "Xogadores e notas" (minutos, achega, nota; ordenable). Tocar un xogador abre
+  a mesma ficha que na Plantilla. Na UDO, a lista sae da plantilla propia (apodos).
+- Mesma fórmula e mesma escala para todos: 5,5 = titular medio do grupo no seu posto.
+- CARGA SEMANAL (panel → Anterior → oRating): 1) copiar script, 2) pegalo na consola de sofascore.com,
+  3) pegar o resultado ou subir o ficheiro. O panel di cantos partidos faltan e o script le SÓ eses
+  (tamén os aprazados cando se xoguen). O mesmo extracto actualiza tamén a UDO.
+- Táboa nova en Supabase: team_ratings (supabase_team_ratings.sql). Unha fila por equipo e partido, cos
+  datos en jsonb; a nota NON se garda, recalcúlase ao ler.
+- Endpoints: GET /api/team/{slug}/players · GET /api/team/{slug}/player/{id} · GET /api/admin/ratings-status.
+- Comprobado: script real contra Sofascore = dataset de calibración; 169 partidos e 5.293 actuacións cargados en local.
