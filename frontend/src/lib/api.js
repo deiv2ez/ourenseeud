@@ -153,3 +153,6 @@ api.adminSaveAnalysis = (token, jornada, text) =>
     headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
     body: JSON.stringify({ jornada, text }),
   }).then((r) => { if (!r.ok) throw new Error("save"); return r.json(); });
+
+// ---- Scouting: toda a liga dunha vez (os cálculos fanse en lib/scout.js)
+api.scouting = () => get("/api/scouting");
