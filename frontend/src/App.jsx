@@ -64,13 +64,13 @@ const I18N = {
     deserves: "Merece", morePts: "puntos máis", lessPts: "puntos menos", onPar: "o esperado",
     squadTitle: "Plantilla", all: "Todos", gk: "Porteiros", df: "Defensas", mf: "Medios", fw: "Dianteiros",
     rating: "oRating", value: "Valor", years: "anos",
-    ratingHelp: "oRating: nota de rendemento de 0 a 10 comparada con toda a liga; 5,5 é un titular medio do grupo no seu posto. Achega: goles que engade ou evita fronte a un substituto da categoría, contando os minutos. Borde descontinuo: menos de 270 minutos, nota provisional. Diferenzas de 0,3 ou menos entre dous xogadores poden ser azar.",
+    ratingHelp: "Nota da tempada, de 0 a 10: compara a tempada de cada xogador coas dos demais do seu posto no grupo, e conta tamén os minutos xogados. 5,5 é o habitual medio e 7,5 ou máis, o 10 % mellor. Non é a media dos partidos, que teñen a súa propia escala. Achega: goles que engade ou evita fronte a un substituto da categoría. Borde descontinuo: menos de 270 minutos, nota provisional.",
     tpPlayers: "Xogadores e notas", tpPlayer: "Xogador", tpAvg: "Nota media", tpNoRatings: "Aínda non hai notas deste equipo.",
     contrib: "Achega", provisional: "Provisional", sortBy: "Ordenar", sortNum: "Dorsal", sortRating: "Nota", sortContrib: "Achega",
     pdPerf: "Rendemento", pdProf: "Competencia", pdProd: "Produción", pdWork: "Responsabilidade", pdWhy: "De onde sae a nota",
     pdWhyHelp: "Goles sumados ou restados na tempada fronte á media da liga no seu posto.",
     pdBasic: "Hai partidos só con datos básicos: a nota é unha aproximación.", pdForm: "Partido a partido",
-    pdWorst: "Peor nota", pdMargin: "Marxe da nota", pdAerial: "% aéreos gañ.", pdPass90: "Pases/90", pdDuels90: "Duelos/90", pdAvail: "% dos minutos",
+    pdWorst: "Peor nota", pdMargin: "Marxe da nota", pdMatchAvg: "Media dos partidos", pdAerial: "% aéreos gañ.", pdPass90: "Pases/90", pdDuels90: "Duelos/90", pdAvail: "% dos minutos",
     pdKey: "Pases clave", pdRecov: "Recup. + intercep.", pdSaves: "Paradas", pdPrevented: "Goles evitados",
     blk: { ataque: "Ataque", balon: "Balón", defensa: "Defensa", erros: "Erros graves", porteria: "Portería", equipo: "Equipo con el no campo" },
     mockNote: "O noso fútbol a través dos datos · modelo predictivo de eficiencia contextual",
@@ -121,13 +121,13 @@ const I18N = {
     deserves: "Merece", morePts: "puntos más", lessPts: "puntos menos", onPar: "lo esperado",
     squadTitle: "Plantilla", all: "Todos", gk: "Porteros", df: "Defensas", mf: "Medios", fw: "Delanteros",
     rating: "oRating", value: "Valor", years: "años",
-    ratingHelp: "oRating: nota de rendimiento de 0 a 10 comparada con toda la liga; 5,5 es un titular medio del grupo en su puesto. Aporte: goles que añade o evita frente a un sustituto de la categoría, contando los minutos. Borde discontinuo: menos de 270 minutos, nota provisional. Diferencias de 0,3 o menos entre dos jugadores pueden ser azar.",
+    ratingHelp: "Nota de la temporada, de 0 a 10: compara la temporada de cada jugador con las de los demás de su puesto en el grupo, y cuenta también los minutos jugados. 5,5 es el habitual medio y 7,5 o más, el 10 % mejor. No es la media de los partidos, que tienen su propia escala. Aporte: goles que añade o evita frente a un sustituto de la categoría. Borde discontinuo: menos de 270 minutos, nota provisional.",
     tpPlayers: "Jugadores y notas", tpPlayer: "Jugador", tpAvg: "Nota media", tpNoRatings: "Aún no hay notas de este equipo.",
     contrib: "Aporte", provisional: "Provisional", sortBy: "Ordenar", sortNum: "Dorsal", sortRating: "Nota", sortContrib: "Aporte",
     pdPerf: "Rendimiento", pdProf: "Competencia", pdProd: "Producción", pdWork: "Responsabilidad", pdWhy: "De dónde sale la nota",
     pdWhyHelp: "Goles sumados o restados en la temporada frente a la media de la liga en su puesto.",
     pdBasic: "Hay partidos solo con datos básicos: la nota es una aproximación.", pdForm: "Partido a partido",
-    pdWorst: "Peor nota", pdMargin: "Margen de la nota", pdAerial: "% aéreos gan.", pdPass90: "Pases/90", pdDuels90: "Duelos/90", pdAvail: "% de los minutos",
+    pdWorst: "Peor nota", pdMargin: "Margen de la nota", pdMatchAvg: "Media de los partidos", pdAerial: "% aéreos gan.", pdPass90: "Pases/90", pdDuels90: "Duelos/90", pdAvail: "% de los minutos",
     pdKey: "Pases clave", pdRecov: "Recup. + intercep.", pdSaves: "Paradas", pdPrevented: "Goles evitados",
     blk: { ataque: "Ataque", balon: "Balón", defensa: "Defensa", erros: "Errores graves", porteria: "Portería", equipo: "Equipo con él en el campo" },
     mockNote: "O noso fútbol a través dos datos · modelo predictivo de eficiencia contextual",
@@ -2286,6 +2286,7 @@ function PlayerDetail({ t, name, title, team, onClose }) {
               <div className="text-xs tabular-nums text-neutral-500">
                 {s.margin != null && <div>{t.pdMargin}: <b>±{s.margin.toFixed(1)}</b></div>}
                 <div><b>{s.games}</b> {t.pdGames}{s.provisional ? ` · ${t.provisional}` : ""}</div>
+                {s.match_avg != null && <div>{t.pdMatchAvg}: <b>{s.match_avg.toFixed(1)}</b></div>}
                 <div>{t.pdORbest}: <b>{s.orating_best?.toFixed(1)}</b></div>
                 <div>{t.pdWorst}: <b>{s.orating_worst?.toFixed(1)}</b></div>
               </div>
