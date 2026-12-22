@@ -18,6 +18,8 @@ from app import orating as o  # noqa: E402
 
 # percentil da liga (titulares, ≥60 min, por rol) → nota
 PERCENTIS = [(1, 2.6), (10, 4.0), (25, 4.7), (50, 5.5), (75, 6.4), (90, 7.3), (97, 8.2), (99, 8.8)]
+# o mesmo para a nota de TEMPADA, entre os xogadores do seu posto con ≥450 minutos
+PERCENTIS_TEMPADA = [(1, 3.2), (10, 4.2), (25, 4.8), (50, 5.5), (75, 6.5), (90, 7.5), (97, 8.4), (99, 9.0)]
 ROLES = "GDMF"
 
 
@@ -64,9 +66,69 @@ def calibrar(ps: list[dict]) -> dict:
     return cal
 
 
+def _xogadores(liga: dict) -> list[dict]:
+    """Actuacións por xogador e equipo, coas fichas duplicadas de Sofascore xa unidas."""
+    por: dict = {}
+    for mt in liga["matches"]:
+        for p in mt["players"]:
+            q = {"pos": p["p"], "mins": p["m"], "s": p["s"]}
+            j = por.setdefault((mt["_t"], p["_id"]), {"team": mt["_t"], "name": p["n"], "recs": []})
+            j["recs"].append({"jornada": mt["j"], "mins": p["m"], "pos": p["p"],
+                              "orating": o.nota_exacta(q), "achega": o.achega(q)})
+    out: list = []
+    for j in sorted(por.values(), key=lambda x: -len(x["recs"])):
+        igual = next((k for k in out if k["team"] == j["team"] and o.mesmo_xogador(k, j)), None)
+        if igual:
+            print(f"  unido: {j['name']} → {igual['name']} ({j['team']})")
+            igual["recs"] += j["recs"]
+        else:
+            out.append(j)
+    return out
+
+
+def calibrar_tempada(liga: dict) -> dict:
+    """Escala da nota de tempada. Precisa que o._CAL teña xa a escala de partido."""
+    js = _xogadores(liga)
+    xor = sorted({mt["j"] for mt in liga["matches"]})
+
+    def brutos(xs):
+        xs = set(xs)
+        n = {}
+        for mt in liga["matches"]:
+            if mt["j"] in xs:
+                n[mt["_t"]] = n.get(mt["_t"], 0) + 1
+        out = []
+        for j in js:
+            r = [x for x in j["recs"] if x["jornada"] in xs]
+            m = sum(x["mins"] for x in r)
+            if m >= 450 * len(xs) / len(xor):
+                pos = max(ROLES, key=lambda k: sum(x["mins"] for x in r if x["pos"] == k))
+                out.append((pos, *o.bruto_tempada(r, n[j["team"]], pos)))
+        return out
+
+    todo = brutos(xor)
+    sn, sg = np.std([t[1] for t in todo]), np.std([t[2] for t in todo])
+    x = lambda ts: np.array([(1 - o.PESO_GOLES) * a / sn + o.PESO_GOLES * b / sg for _, a, b in ts])
+    X, pos = x(todo), np.array([t[0] for t in todo])
+    # canto máis dispersan as notas con poucas xornadas: var(n) = (1 - B/N) + B/n
+    rng = np.random.default_rng(1)
+    k = len(xor) // 2
+    r2 = np.mean([np.var(x(brutos(rng.permutation(xor)[:k]))) for _ in range(40)]) / np.var(X)
+    ruido = max(0.0, (r2 - 1) / (1 / k - 1 / len(xor)))
+    ps, ys = [p for p, _ in PERCENTIS_TEMPADA], [y for _, y in PERCENTIS_TEMPADA]
+    g = np.percentile(X, ps)
+    # metade percentís do posto, metade de todos: hai só ~30 porteiros e ~50 dianteiros
+    anc = {r: [[round(float((a + b) / 2), 4), y] for a, b, y in zip(np.percentile(X[pos == r], ps), g, ys)]
+           for r in ROLES}
+    return {"sd_notas": round(float(sn), 5), "sd_goles": round(float(sg), 5), "ruido": round(float(ruido), 3),
+            "xornadas": len(xor), "n": len(todo), "anclas": anc}
+
+
 if __name__ == "__main__":
     liga = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
     ps = [p for mt in liga["matches"] for p in mt["players"]]
     cal = calibrar(ps)
+    o._CAL = cal
+    cal["tempada"] = calibrar_tempada(liga)
     o._CAL_FILE.write_text(json.dumps(cal, ensure_ascii=False, indent=1), encoding="utf-8")
     print(f"{cal['n']} actuacións → {o._CAL_FILE}")
