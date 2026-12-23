@@ -41,10 +41,28 @@ test("os filtros combínanse", () => {
 });
 
 test("talento oculto: poucos minutos e arriba no seu posto, sen porteiros", () => {
-  const d = datos([xog({ name: "Oculto", min: 500, impacto: 0.5 }), xog({ name: "Titular", min: 1500, impacto: 0.5 }),
-    xog({ name: "Frouxo", min: 500, impacto: -0.5 }), xog({ name: "Porteiro", pos: "G", min: 500, impacto: 0.5 })]);
+  const d = datos([xog({ name: "Oculto", min: 500, valor: 3 }), xog({ name: "Titular", min: 1500, valor: 9 }),
+    xog({ name: "Frouxo", min: 500, valor: -3 }), xog({ name: "Porteiro", pos: "G", min: 500, valor: 3 })]);
   const r = S.oportunidades(d.players).map((p) => p.name);
   assert.ok(r.includes("Oculto") && !r.includes("Titular") && !r.includes("Frouxo") && !r.includes("Porteiro"));
+});
+
+test("talento oculto: xogar nun equipo bo non basta", () => {
+  // no lugo todos suman moito; "Un máis" fai o mesmo ca os seus compañeiros, "Destaca" moito máis ca os do ourense
+  const bos = Array.from({ length: 12 }, () => xog({ team: "lugo", valor: 4 })), frouxos = Array.from({ length: 12 }, () => xog({ team: "ourense", valor: -4 }));
+  const d = datos([...bos, ...frouxos, xog({ name: "Un máis", min: 500, valor: 2.2 }), xog({ name: "Destaca", team: "ourense", min: 500, valor: 1 })]);
+  const r = S.oportunidades(d.players).map((p) => p.name);
+  assert.ok(r.includes("Destaca") && !r.includes("Un máis"));
+  // e o bloque "equipo con el no campo" non conta
+  const [a, b] = datos([xog({ valor: 1, equipo: 0 }), xog({ valor: 6, equipo: 5 })]).players.slice(-2);
+  assert.ok(Math.abs(a.propio - b.propio) < 0.02);
+});
+
+test("tipo de xogador: central ou lateral segundo como xoga", () => {
+  const c = Array.from({ length: 10 }, (_, i) => xog({ pos: "D", des: 60 + i, aeG: 30, aeP: 20, poT: 300, prT: 100 }));
+  const l = Array.from({ length: 10 }, (_, i) => xog({ pos: "D", des: 15, ceT: 40 + i, reT: 25, poT: 180, prT: 220 }));
+  const d = datos([...c, ...l]).players.filter((p) => p.pos === "D");
+  assert.deepEqual(d.map((p) => p.perfil), [...c.map(() => "central"), ...l.map(() => "lateral")]);
 });
 
 test("parecidos: o calcado sae primeiro e só hai xogadores do mesmo posto", () => {
