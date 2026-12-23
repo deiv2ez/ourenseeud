@@ -20,7 +20,7 @@ IDEA GENERAL
 
 Las métricas que este motor expone al frontend son las de marca del proyecto:
    oGoals  = goles esperados del modelo (a favor y en contra)
-   oPts    = puntos esperados del modelo sobre los partidos ya jugados
+   (oPts, los puntos merecidos por las ocasiones, está en merecidos.py)
 
 Depende solo de numpy.
 """
@@ -172,8 +172,11 @@ class SeasonModel:
                 out[team]["resume"] += pts * opp_factor * venue_factor
                 out[team]["played"] += 1
 
+        # Reparte os mesmos puntos que hai na clasificación: sen isto case todos saían gañando,
+        # porque o extra por puntuar fóra súmalle a todo o mundo.
+        escala = sum(v["pts"] for v in out.values()) / (sum(v["resume"] for v in out.values()) or 1)
         for t in out:
-            out[t]["resume"] = round(out[t]["resume"], 1)
+            out[t]["resume"] = round(out[t]["resume"] * escala, 1)
         return out
 
     # ------------------------------------------------------ estilo por equipo --
@@ -276,72 +279,49 @@ class SeasonModel:
             except (KeyError, TypeError, ZeroDivisionError):
                 pass  # cuota inválida → quedamos co modelo só
 
-        # marcador esperado: redondeo ASIMÉTRICO validado por backtest (3800 partidos).
-        # Redondea os oGoals con umbral 0.9, pero se saíse un empate e hai favorito
-        # claro (diferenza de lambda >= 0.30), dá o gol da vitoria ao favorito.
-        # Isto acerta máis o resultado 1X2 (44.6%) SEN inflar empates (31% pred vs 29%
-        # real), en vez do pico da rexilla que daba demasiados 1-1. Ver backtest_redondeo.
-        # "resultado máis probable" (1X2) polo LOGIT ORDENADO sobre o Delta Elo.
-        # Validado por backtest (3800 partidos, 4 temporadas out-of-sample): acerta
-        # +2.46 puntos MÁIS que derivar o 1X2 do marcador Poisson (45.6% vs 43.1%).
-        # O marcador Poisson (likely_score) segue sendo os "goles esperados", aparte.
-        # Se hai cuota, mestúrase co mercado igual que as probabilidades (blend <=50%).
-        likely = self._expected_score(lam_h, lam_a)
-        outcome = self._logit_1x2(home, away)
-        # se hai blend co mercado, deixamos que o mercado tamén incline o 1X2: usamos o
-        # argmax das probabilidades xa mesturadas cando o mercado é forte, senón o logit.
-        if odds:
-            probs_1x2 = max((("1", p_home), ("X", p_draw), ("2", p_away)),
-                            key=lambda kv: kv[1])[0]
-            outcome = probs_1x2
+        # A rexilla de marcadores axústase para que sume as mesmas probabilidades 1-X-2 (se hai
+        # cuotas, xa mesturadas): así marcador, resultado e barras nunca se contradín.
+        n = max_goals + 1
+        casa, empate = np.tri(n, k=-1, dtype=bool), np.eye(n, dtype=bool)
+        for zona, prob in ((casa, p_home), (empate, p_draw), (~casa & ~empate, p_away)):
+            grid[zona] *= prob / max(float(grid[zona].sum()), 1e-9)
+        outcome, likely = self._expected_score(grid, lam_h, lam_a, p_home, p_draw, p_away)
+        top = [np.unravel_index(k, grid.shape) for k in np.argsort(-grid, axis=None)[:3]]
         return {
             "home_win": round(p_home, 4),
             "draw": round(p_draw, 4),
             "away_win": round(p_away, 4),
             "oGoals_home": round(float(lam_h), 2),
             "oGoals_away": round(float(lam_a), 2),
-            "likely_score": likely,          # marcador (goles esperados) — Poisson
-            "likely_1x2": outcome,           # resultado máis probable — logit Elo / blend
+            "likely_score": likely,          # marcador previsto
+            "likely_1x2": outcome,           # o seu signo: sempre coherente co marcador
+            "top_scores": [{"h": int(a), "a": int(b), "p": round(100 * float(grid[a, b]))} for a, b in top],
             "source": source,
         }
 
-    def _logit_1x2(self, home: str, away: str,
-                   thr_hi: float = 3.0, thr_lo: float = 0.0) -> str:
-        """
-        Resultado máis probable (1/X/2) polo Delta Elo (logit ordenado). Umbrales
-        validados por backtest out-of-sample nas 4 temporadas. Usa o home_adv en
-        puntos Elo do propio EloModel (non o de goles do Poisson).
-        """
-        delta = (self.elo.rating(home) + self.elo.home_adv) - self.elo.rating(away)
-        if delta > thr_hi:
-            return "1"
-        if delta < thr_lo:
-            return "2"
-        return "X"
+    # Marcador previsto, validado xornada a xornada cos 169 partidos da 2026-27: exacto 14,8 %
+    # (antes 13,0 %) e signo 42,6 % (antes 29,6 %, porque case todo saía 1-1).
+    EMPATE_MARXE = 0.10      # se local e visitante están a menos disto, dáse empate
+    CASE_IGUAL = 0.80        # marcadores con ≥80 % da probabilidade do mellor: case igual de probables
 
-    @staticmethod
-    def _expected_score(lam_h: float, lam_a: float,
-                        base: float = 0.9, gap: float = 0.30,
-                        fav_min: float = 2.0) -> list[int]:
+    @classmethod
+    def _expected_score(cls, grid, lam_h, lam_a, p_home, p_draw, p_away) -> tuple[str, list[int]]:
         """
-        Marcador esperado por redondeo asimétrico. Redondea cada lambda con corte `base`
-        (0.9): floor(l + 1 - base).
-
-        A regra do gap (dar o gol da vitoria ao favorito cando o redondeo dá empate) SÓ se
-        aplica se o favorito ten un lambda alto (>= fav_min). Isto evita inflar empates
-        normais a marcadores esaxerados: p.ex. oGoals 1.4-1.06 daba 2-1, agora dá 1-1.
-        Motivo: dende que o 1X2 (resultado máis probable) sae do logit por Delta Elo, o
-        marcador xa non precisa "forzar" un gañador; só debe ser REALISTA. Backtest sobre
-        3.800 partidos: esta versión mellora o acerto exacto (14.4%) e reduce o erro de goles.
+        (signo, marcador). Primeiro o signo: o favorito, ou empate se están moi igualados. Despois,
+        entre os marcadores dese signo case igual de probables, o máis parecido aos goles esperados.
+        Coller sempre o máis probable daría 1-0 en case todos os partidos.
         """
-        h = int(np.floor(lam_h + (1.0 - base)))
-        a = int(np.floor(lam_a + (1.0 - base)))
-        if h == a and abs(lam_h - lam_a) >= gap and max(lam_h, lam_a) >= fav_min:
-            if lam_h > lam_a:
-                h += 1
-            else:
-                a += 1
-        return [h, a]
+        d = p_home - p_away
+        if abs(d) < cls.EMPATE_MARXE or p_draw > max(p_home, p_away):
+            signo, zona = "X", np.eye(len(grid), dtype=bool)
+        else:
+            casa = np.tri(len(grid), k=-1, dtype=bool)
+            signo, zona = ("1", casa) if d > 0 else ("2", casa.T)
+        g = np.where(zona, grid, 0.0)
+        h, a = np.indices(g.shape)
+        dist = np.where(g >= cls.CASE_IGUAL * g.max(), abs(h - lam_h) + abs(a - lam_a) - 1e-3 * g, np.inf)
+        x, y = np.unravel_index(dist.argmin(), g.shape)
+        return signo, [int(x), int(y)]
 
     # ---------------------------------------------------- blend con cuotas ----
     @staticmethod
@@ -354,29 +334,13 @@ class SeasonModel:
         p = inv / inv.sum()
         return {"home_win": float(p[0]), "draw": float(p[1]), "away_win": float(p[2])}
 
-    def expected_result(self, home: str, away: str, odds: dict | None = None,
-                        blend: float = 0.5) -> dict:
-        """
-        "Expected result" del partido: modelo propio, y si hay cuotas, mezcla.
-        blend = peso del mercado (0 = solo modelo, 1 = solo cuotas).
-        """
-        model = self.match_probs(home, away)
-        out = dict(model)
-        out["source"] = "model"
-        if odds:
-            mkt = self.odds_to_prob(odds["home"], odds["draw"], odds["away"])
-            for k in ("home_win", "draw", "away_win"):
-                out[k] = round((1 - blend) * model[k] + blend * mkt[k], 4)
-            out["source"] = f"blend({int(blend*100)}% mercado)"
-        return out
-
     # ----------------------------------------------------- simulación temporada
     def simulate(self, played: list[dict], remaining: list[dict],
                 n_sims: int = 10000, seed: int | None = 42) -> dict:
         """
         Simula `n_sims` veces los partidos `remaining` partiendo de los puntos ya
         logrados en `played`. Devuelve, por equipo, probabilidades de acabar
-        campeón / en playoff / descendido, además de posición media y oPts.
+        campeón / en playoff / descendido, además de posición media.
         """
         rng = np.random.default_rng(seed)
         idx = {t: i for i, t in enumerate(self.teams)}
@@ -394,48 +358,30 @@ class SeasonModel:
             elif hg < ag: base_pts[ia] += 3
             else: base_pts[ih] += 1; base_pts[ia] += 1
 
-        # Pre-cálculo de lambdas de cada partido restante (más rápido en el bucle)
-        rem = []
-        for m in remaining:
-            lam_h, lam_a = self._lambdas(m["home"], m["away"])
-            rem.append((idx[m["home"]], idx[m["away"]], lam_h, lam_a))
+        # Todas as simulacións á vez (matrices): igual resultado que partido a partido, ~100× máis rápido
+        nr = len(remaining)
+        ih = np.array([idx[m["home"]] for m in remaining], dtype=int)
+        ia = np.array([idx[m["away"]] for m in remaining], dtype=int)
+        lam = np.array([self._lambdas(m["home"], m["away"]) for m in remaining]).reshape(nr, 2)
+        H = np.eye(n)[ih].reshape(nr, n)          # (partido, equipo) = 1 se é o local
+        A = np.eye(n)[ia].reshape(nr, n)
+        hg = rng.poisson(lam[:, 0], size=(n_sims, nr)).astype(float)
+        ag = rng.poisson(lam[:, 1], size=(n_sims, nr)).astype(float)
+        eq = (hg == ag)
+        pts = base_pts + (3 * (hg > ag) + eq) @ H + (3 * (hg < ag) + eq) @ A
+        gd = base_gd + (hg - ag) @ (H - A)
+        gf = base_gf + hg @ H + ag @ A
 
-        counts_champ = np.zeros(n)
-        counts_po = np.zeros(n)
-        counts_rel = np.zeros(n)
-        pos_sum = np.zeros(n)
-        pos_all = np.zeros((n_sims, n), dtype=np.int16)  # posición de cada equipo en cada sim
-        pts_1 = np.zeros(n_sims); pts_5 = np.zeros(n_sims); pts_15 = np.zeros(n_sims)
-
-        for sim_i in range(n_sims):
-            pts = base_pts.copy()
-            gd = base_gd.copy()
-            gf = base_gf.copy()
-            for ih, ia, lam_h, lam_a in rem:
-                hg = rng.poisson(lam_h)
-                ag = rng.poisson(lam_a)
-                gf[ih] += hg; gf[ia] += ag
-                gd[ih] += hg - ag; gd[ia] += ag - hg
-                if hg > ag: pts[ih] += 3
-                elif hg < ag: pts[ia] += 3
-                else: pts[ih] += 1; pts[ia] += 1
-
-            # ordenar por puntos, luego diferencia de goles, luego goles a favor
-            order = np.lexsort((-gf, -gd, -pts))  # último criterio = primero
-            ranks = np.empty(n, dtype=int)
-            ranks[order] = np.arange(1, n + 1)
-
-            counts_champ += (ranks <= PROMO_DIRECT)
-            counts_po += (ranks <= PLAYOFF_TO)
-            counts_rel += (ranks >= RELEGATION_FROM)
-            pos_sum += ranks
-            pos_all[sim_i] = ranks
-
-            # limiares de puntos: os do 1º, 5º e 15º nesta simulación
-            sp = np.sort(pts)[::-1]
-            pts_1[sim_i] = sp[PROMO_DIRECT - 1]
-            pts_5[sim_i] = sp[PLAYOFF_TO - 1]
-            pts_15[sim_i] = sp[RELEGATION_FROM - 2]
+        # puntos, logo diferenza de goles, logo goles a favor
+        order = np.argsort(-(pts * 1e6 + gd * 1e3 + gf), axis=1, kind="stable")
+        pos_all = np.empty((n_sims, n), dtype=np.int16)
+        np.put_along_axis(pos_all, order, np.arange(1, n + 1, dtype=np.int16)[None, :], axis=1)
+        counts_champ = (pos_all <= PROMO_DIRECT).sum(0)
+        counts_po = (pos_all <= PLAYOFF_TO).sum(0)
+        counts_rel = (pos_all >= RELEGATION_FROM).sum(0)
+        pos_sum = pos_all.sum(0, dtype=float)
+        sp = -np.sort(-pts, axis=1)               # limiares: puntos do 1º, 5º e 15º
+        pts_1, pts_5, pts_15 = sp[:, PROMO_DIRECT - 1], sp[:, PLAYOFF_TO - 1], sp[:, RELEGATION_FROM - 2]
 
         # banda de posición proxectada: percentís 10 e 90 (rango probable)
         pos_best = np.percentile(pos_all, 10, axis=0)   # mellor posición probable
@@ -446,9 +392,6 @@ class SeasonModel:
             "safety": round(float(pts_15.mean())),
         }
 
-        # oPts: puntos esperados del modelo sobre los partidos YA jugados
-        opts = self._expected_points_played(played, idx, n)
-
         result = {}
         for t, i in idx.items():
             result[t] = {
@@ -458,22 +401,9 @@ class SeasonModel:
                 "avgPos": round(pos_sum[i] / n_sims, 1),
                 "posBest": int(pos_best[i]),   # posición máis alta probable (P10)
                 "posWorst": int(pos_worst[i]), # posición máis baixa probable (P90)
-                "oPts": round(opts[i], 1),
                 "elo": round(self.strength[t].elo),
             }
         return result
-
-    def _expected_points_played(self, played, idx, n) -> np.ndarray:
-        """oPts: suma de puntos esperados (según probabilidades del modelo) en los
-        partidos jugados. Compararlos con los reales dice si un equipo rinde por
-        encima o por debajo de lo que 'merecía'."""
-        opts = np.zeros(n)
-        for m in played:
-            p = self.match_probs(m["home"], m["away"])
-            ih, ia = idx[m["home"]], idx[m["away"]]
-            opts[ih] += 3 * p["home_win"] + 1 * p["draw"]
-            opts[ia] += 3 * p["away_win"] + 1 * p["draw"]
-        return opts
 
 
 # --------------------------------------------------------------- utilidades ---
