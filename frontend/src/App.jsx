@@ -3,7 +3,7 @@ import { api } from "./lib/api";
 import { extractor } from "./lib/extractor";
 import Lineup from "./Lineup";
 import Scouting from "./Scouting";
-import { RED, ratingColor, signed, T, BrandCrest, Crest, Loading, SectionHead } from "./ui";
+import { RED, SIGNO, Bar1X2, SignoChip, dataCurta, ratingColor, signed, T, BrandCrest, Crest, Loading, SectionHead } from "./ui";
 
 /* ============================================================================
    OURENSE É UD — App unificada (preview navegable, sen login aínda)
@@ -18,8 +18,7 @@ import { RED, ratingColor, signed, T, BrandCrest, Crest, Loading, SectionHead } 
    Elemento FIRMA: a banda de cor de zona (ascenso/playoff/descenso) percorre
    toda a app de forma coherente — na táboa, no simulador e na navegación.
 
-   Datos MOCK con 8 xornadas simuladas para ver a estética (a temporada real
-   arranca a cero o 30/08). Bilingüe gl/es.
+   Todos os datos veñen da API: se non chegan, amósase un aviso, nunca datos de recheo.
    ============================================================================ */
 
 const ZONE = {
@@ -31,6 +30,12 @@ const ZONE = {
 /* ---------------------------------------------------------------- i18n ---- */
 const I18N = {
   gl: {
+    lang: "gl", res: { W: "V", D: "E", L: "D" }, vs: "fronte a", errLoad: "Non se puido cargar. Proba outra vez nun momento.",
+    diffHelp: "oPts: puntos que mereceu cada equipo polo xG de cada partido. Δ = oPts − puntos. En gris, diferenzas normais nunha tempada (sorte); en verde, mereceu bastante máis; en vermello, bastante menos.",
+    mdTop: "Máis probables", mdLate: "Aprazados", mdRecord: "Como foi a última xornada", mdRecordSub: (x) => `Previsto antes da xornada ${x}, sen cuotas, fronte ao resultado real.`, mdPred: "Previsto", mdReal: "Real",
+    mdTotal: (t) => `Na tempada: acertou quen gañaba (ou o empate) en ${t.signo} de ${t.n} partidos (${Math.round((100 * t.signo) / t.n)} %) e o marcador exacto en ${t.exacto} (${Math.round((100 * t.exacto) / t.n)} %).`,
+    simUdo: "Como lle queda a UDO", simNow: "Agora", simThen: "Con estes resultados", simLate: "Aprazados", simHint: "Fixa algún resultado para ver como cambian as probabilidades.", safety: "Permanencia",
+    gamesLeft: "partidos por xogar", ppg: "puntos por partido", ppgNow: "leva", notPossible: "Xa non chega aos puntos", late: "Apraz.",
     tagline: "a nosa vida",
     nav: { dashboard: "Clasificación", sim: "Simulador", matchday: "Xornada", analysis: "Análise", hub: "UD Ourense", squad: "Plantilla", once: "Once", scout: "Scouting" },
     navM: { dashboard: "Táboa", sim: "Simular", matchday: "Xornada", analysis: "Análise", hub: "UDO", squad: "Plantel", once: "Once", scout: "Scout" },
@@ -43,13 +48,13 @@ const I18N = {
     resumeTitle: "Currículum — valor real dos puntos",
     resumeSub: "Pondera a dificultade do rival e onde se xogou. Δ = currículum − puntos reais.",
     resumeCol: "Currículum",
-    probsTitle: "Probabilidades de tempada (modelo híbrido: elo dinámico + ordered logit + poisson bivariante + blend adaptativo)", sims: "simulacións",
+    probsTitle: "Probabilidades a final de tempada", sims: "simulacións",
     legend: { promo: "Ascenso directo (1º)", po: "Playoff (2º-5º)", rel: "Descenso (16º-20º)" },
     simTitle: "Qué pasa se...", simSub: "Fixa resultados da xornada e mira como cambia todo.",
     jornada: "Xornada", reset: "Reiniciar", proj: "Clasificación proxectada",
     hubNext: "Próximo partido", hubForm: "Forma", win: "Vitoria", draw: "Empate", loss: "Derrota",
     likely: "Máis probable", h2h: "Cara a cara", pos: "Pos", elo: "Elo",
-    perf: "Rendemento", perfSub: "oPts (merecidos) fronte a puntos reais.",
+    perf: "Rendemento", perfSub: "Puntos reais (vermello) fronte aos merecidos polas ocasións, oPts (gris).",
     deserves: "Merece", morePts: "puntos máis", lessPts: "puntos menos", onPar: "o esperado",
     squadTitle: "Plantilla", all: "Todos", gk: "Porteiros", df: "Defensas", mf: "Medios", fw: "Dianteiros",
     rating: "oRating", value: "Valor", years: "anos",
@@ -64,7 +69,7 @@ const I18N = {
     blk: { ataque: "Ataque", balon: "Balón", defensa: "Defensa", erros: "Erros graves", porteria: "Portería", equipo: "Equipo con el no campo" },
     mockNote: "O noso fútbol a través dos datos · modelo predictivo de eficiencia contextual",
     mdTitle: "Previa da xornada", mdSub: "Predición do modelo para cada partido",
-    mdExpected: "Resultado esperado", mdOGoals: "Goles esperados", mdDraw: "Empate", mdProb: "Probabilidades", mdNoData: "Aínda non hai xornada dispoñible.", loading: "Cargando datos…", loadErr: "Non se puideron cargar os datos. Proba a recargar.",
+    mdExpected: "Resultado esperado", mdOGoals: "Marcador previsto", mdDraw: "Empate", mdProb: "Probabilidades", mdNoData: "Aínda non hai xornada dispoñible.", loading: "Cargando datos…", loadErr: "Non se puideron cargar os datos. Proba a recargar.",
     tpBack: "← Volver á clasificación", tpBackScout: "← Volver a Scouting", tpNext: "Próximo partido", tpCalendar: "Calendario",
     tpPlayed: "Xogados", tpUpcoming: "Pendentes", tpHome: "Casa", tpAway: "Fóra", tpJ: "X",
     tpStyle: "Perfil de estilo", tpOffense: "Ataque", tpDefense: "Defensa",
@@ -78,10 +83,10 @@ const I18N = {
     pdTackles: "Entradas/part.", pdORavg: "oRating medio", pdORbest: "Mellor oRating",
     pdGames: "partidos", pdMin: "min", pdNoData: "Aínda non hai estatísticas deste xogador.",
     anMerited: "Táboa merecida", anProjection: "Proxección", anObjectives: "Qué precisa a UDO", anCompare: "Comparador",
-    anMeritedSub: "Clasificación por puntos MERECIDOS (oPts) en vez dos reais.",
+    anMeritedSub: "Clasificación polos puntos que mereceu cada equipo segundo as ocasións (xG) de cada partido. Δ: postos que gañaría ou perdería.",
     anProjSub: "Onde acabará cada equipo segundo o modelo (posición media e rango).",
     anObjSub: "Puntos estimados para cada obxectivo e canto falta.",
-    anModelTitle: "Segundo o modelo", anModelSub: "Probabilidade de cada obxectivo e posición proxectada a final de tempada.", anProjPos: "posición media", anRange: "rango",
+    anModelTitle: "Segundo o modelo", anModelSub: "Probabilidade de cada obxectivo e posición proxectada a final de tempada.", anProjPos: "posición media",
     anCompareSub: "Compara dous equipos lado a lado.",
     anMeritedPos: "Merecida", anRealPos: "Real", anAvgPos: "Media", anRange: "Rango",
     anChampion: "Campión", anPlayoffG: "Playoff", anSafety: "Permanencia",
@@ -89,6 +94,12 @@ const I18N = {
     anPick1: "Equipo 1", anPick2: "Equipo 2",
   },
   es: {
+    lang: "es", res: { W: "V", D: "E", L: "D" }, vs: "frente a", errLoad: "No se pudo cargar. Prueba otra vez en un momento.",
+    diffHelp: "oPts: puntos que mereció cada equipo por el xG de cada partido. Δ = oPts − puntos. En gris, diferencias normales en una temporada (suerte); en verde, mereció bastante más; en rojo, bastante menos.",
+    mdTop: "Más probables", mdLate: "Aplazados", mdRecord: "Cómo fue la última jornada", mdRecordSub: (x) => `Previsto antes de la jornada ${x}, sin cuotas, frente al resultado real.`, mdPred: "Previsto", mdReal: "Real",
+    mdTotal: (t) => `En la temporada: acertó quién ganaba (o el empate) en ${t.signo} de ${t.n} partidos (${Math.round((100 * t.signo) / t.n)} %) y el marcador exacto en ${t.exacto} (${Math.round((100 * t.exacto) / t.n)} %).`,
+    simUdo: "Cómo le queda a la UDO", simNow: "Ahora", simThen: "Con estos resultados", simLate: "Aplazados", simHint: "Fija algún resultado para ver cómo cambian las probabilidades.", safety: "Permanencia",
+    gamesLeft: "partidos por jugar", ppg: "puntos por partido", ppgNow: "lleva", notPossible: "Ya no llega a los puntos", late: "Aplaz.",
     tagline: "a nosa vida",
     nav: { dashboard: "Clasificación", sim: "Simulador", matchday: "Jornada", analysis: "Análisis", hub: "UD Ourense", squad: "Plantilla", once: "Once", scout: "Scouting" },
     navM: { dashboard: "Tabla", sim: "Simular", matchday: "Jornada", analysis: "Análisis", hub: "UDO", squad: "Plantel", once: "Once", scout: "Scout" },
@@ -101,13 +112,13 @@ const I18N = {
     resumeTitle: "Currículum — valor real de los puntos",
     resumeSub: "Pondera la dificultad del rival y dónde se jugó. Δ = currículum − puntos reales.",
     resumeCol: "Currículum",
-    probsTitle: "Probabilidades de temporada (modelo híbrido: elo dinámico + ordered logit + poisson bivariante + blend adaptativo)", sims: "simulaciones",
+    probsTitle: "Probabilidades a final de temporada", sims: "simulaciones",
     legend: { promo: "Ascenso directo (1º)", po: "Playoff (2º-5º)", rel: "Descenso (16º-20º)" },
     simTitle: "Qué pasa si...", simSub: "Fija resultados de la jornada y mira cómo cambia todo.",
     jornada: "Jornada", reset: "Reiniciar", proj: "Clasificación proyectada",
     hubNext: "Próximo partido", hubForm: "Forma", win: "Victoria", draw: "Empate", loss: "Derrota",
     likely: "Más probable", h2h: "Cara a cara", pos: "Pos", elo: "Elo",
-    perf: "Rendimiento", perfSub: "oPts (merecidos) frente a puntos reales.",
+    perf: "Rendimiento", perfSub: "Puntos reales (rojo) frente a los merecidos por las ocasiones, oPts (gris).",
     deserves: "Merece", morePts: "puntos más", lessPts: "puntos menos", onPar: "lo esperado",
     squadTitle: "Plantilla", all: "Todos", gk: "Porteros", df: "Defensas", mf: "Medios", fw: "Delanteros",
     rating: "oRating", value: "Valor", years: "años",
@@ -122,7 +133,7 @@ const I18N = {
     blk: { ataque: "Ataque", balon: "Balón", defensa: "Defensa", erros: "Errores graves", porteria: "Portería", equipo: "Equipo con él en el campo" },
     mockNote: "O noso fútbol a través dos datos · modelo predictivo de eficiencia contextual",
     mdTitle: "Previa de la jornada", mdSub: "Predicción del modelo para cada partido",
-    mdExpected: "Resultado esperado", mdOGoals: "Goles esperados", mdDraw: "Empate", mdProb: "Probabilidades", mdNoData: "Aún no hay jornada disponible.", loading: "Cargando datos…", loadErr: "No se pudieron cargar los datos. Prueba a recargar.",
+    mdExpected: "Resultado esperado", mdOGoals: "Marcador previsto", mdDraw: "Empate", mdProb: "Probabilidades", mdNoData: "Aún no hay jornada disponible.", loading: "Cargando datos…", loadErr: "No se pudieron cargar los datos. Prueba a recargar.",
     tpBack: "← Volver a la clasificación", tpBackScout: "← Volver a Scouting", tpNext: "Próximo partido", tpCalendar: "Calendario",
     tpPlayed: "Jugados", tpUpcoming: "Pendientes", tpHome: "Casa", tpAway: "Fuera", tpJ: "J",
     tpStyle: "Perfil de estilo", tpOffense: "Ataque", tpDefense: "Defensa",
@@ -136,10 +147,10 @@ const I18N = {
     pdTackles: "Entradas/part.", pdORavg: "oRating medio", pdORbest: "Mejor oRating",
     pdGames: "partidos", pdMin: "min", pdNoData: "Aún no hay estadísticas de este jugador.",
     anMerited: "Tabla merecida", anProjection: "Proyección", anObjectives: "Qué necesita la UDO", anCompare: "Comparador",
-    anMeritedSub: "Clasificación por puntos MERECIDOS (oPts) en vez de los reales.",
+    anMeritedSub: "Clasificación por los puntos que mereció cada equipo según las ocasiones (xG) de cada partido. Δ: puestos que ganaría o perdería.",
     anProjSub: "Dónde acabará cada equipo según el modelo (posición media y rango).",
     anObjSub: "Puntos estimados para cada objetivo y cuánto falta.",
-    anModelTitle: "Según el modelo", anModelSub: "Probabilidad de cada objetivo y posición proyectada a final de temporada.", anProjPos: "posición media", anRange: "rango",
+    anModelTitle: "Según el modelo", anModelSub: "Probabilidad de cada objetivo y posición proyectada a final de temporada.", anProjPos: "posición media",
     anCompareSub: "Compara dos equipos lado a lado.",
     anMeritedPos: "Merecida", anRealPos: "Real", anAvgPos: "Media", anRange: "Rango",
     anChampion: "Campeón", anPlayoffG: "Playoff", anSafety: "Permanencia",
@@ -148,60 +159,6 @@ const I18N = {
   },
 };
 
-/* ------------------------------------------------------- datos mock ------- */
-const MOCK = [
-  { k:"ponferradina", pld:8,w:6,d:1,l:1,gf:15,ga:6, opts:17.9,xg:12.9, F:["W","W","D","W","W"], pC:31,pP:79,pR:1 },
-  { k:"racing-ferrol",pld:8,w:5,d:2,l:1,gf:13,ga:7, opts:16.2,xg:11.4, F:["W","D","W","W","L"], pC:20,pP:72,pR:1 },
-  { k:"merida",       pld:8,w:5,d:1,l:2,gf:12,ga:8, opts:14.8,xg:12.0, F:["W","L","W","W","D"], pC:13,pP:59,pR:2 },
-  { k:"zamora",       pld:8,w:4,d:3,l:1,gf:11,ga:7, opts:14.1,xg:10.1, F:["D","W","D","W","D"], pC:10,pP:55,pR:2 },
-  { k:"pontevedra",   pld:8,w:3,d:4,l:1,gf:10,ga:8, opts:13.4,xg:9.7,  F:["D","D","W","D","W"], pC:6, pP:47,pR:3 },
-  { k:"ourense",      pld:8,w:4,d:2,l:2,gf:12,ga:9, opts:12.6,xg:9.4,  F:["L","W","D","W","W"], pC:7, pP:44,pR:4, udo:true },
-  { k:"extremadura",  pld:8,w:3,d:3,l:2,gf:9, ga:9, opts:11.8,xg:9.9,  F:["W","D","L","D","W"], pC:3, pP:33,pR:6 },
-  { k:"bilbao-ath",   pld:8,w:3,d:3,l:2,gf:10,ga:10,opts:11.4,xg:10.6, F:["L","W","D","W","D"], pC:2, pP:30,pR:7 },
-  { k:"cacereno",     pld:8,w:3,d:2,l:3,gf:9, ga:10,opts:10.6,xg:9.2,  F:["W","L","W","L","D"], pC:1, pP:24,pR:9 },
-  { k:"mirandes",     pld:8,w:2,d:4,l:2,gf:8, ga:8, opts:10.4,xg:8.8,  F:["D","D","L","W","D"], pC:1, pP:22,pR:10 },
-  { k:"barakaldo",    pld:8,w:2,d:4,l:2,gf:7, ga:8, opts:9.8, xg:7.5,  F:["D","L","D","D","W"], pC:0.5,pP:18,pR:12 },
-  { k:"leonesa",      pld:8,w:2,d:3,l:3,gf:9, ga:11,opts:9.9, xg:10.2, F:["L","W","D","L","W"], pC:0.5,pP:17,pR:14 },
-  { k:"aviles",       pld:8,w:2,d:3,l:3,gf:8, ga:10,opts:9.2, xg:8.4,  F:["D","L","L","W","D"], pC:0.3,pP:15,pR:16 },
-  { k:"real-union",   pld:8,w:2,d:2,l:4,gf:7, ga:11,opts:8.4, xg:7.9,  F:["L","D","L","W","L"], pC:0.2,pP:12,pR:22 },
-  { k:"fabril",       pld:8,w:1,d:4,l:3,gf:6, ga:9, opts:8.1, xg:7.1,  F:["D","L","D","D","L"], pC:0.1,pP:9, pR:28 },
-  { k:"logrones",     pld:8,w:2,d:1,l:5,gf:8, ga:13,opts:6.9, xg:6.6,  F:["L","L","W","L","L"], pC:0.1,pP:8, pR:34 },
-  { k:"unionistas",   pld:8,w:1,d:3,l:4,gf:6, ga:11,opts:6.4, xg:6.9,  F:["L","D","L","L","D"], pC:0, pP:6, pR:42 },
-  { k:"coria",        pld:8,w:1,d:2,l:5,gf:5, ga:12,opts:5.8, xg:6.2,  F:["L","L","D","L","L"], pC:0, pP:4, pR:51 },
-  { k:"lugo",         pld:8,w:1,d:2,l:5,gf:6, ga:14,opts:5.5, xg:5.5,  F:["L","L","L","D","L"], pC:0, pP:3, pR:58 },
-  { k:"arenas",       pld:8,w:0,d:4,l:4,gf:5, ga:12,opts:5.2, xg:5.8,  F:["D","L","D","L","D"], pC:0, pP:3, pR:63 },
-].map((r) => ({ ...r, pts:r.w*3+r.d, gd:r.gf-r.ga, ...T[r.k] }));
-
-const FIXTURES_J9 = [
-  ["arenas","fabril"],["racing-ferrol","aviles"],["real-union","pontevedra"],["merida","ponferradina"],
-  ["barakaldo","logrones"],["mirandes","ourense"],["cacereno","extremadura"],["leonesa","bilbao-ath"],
-  ["unionistas","coria"],["zamora","lugo"],
-];
-
-const SQUAD = [
-  { name:"Manu Vizoso",pos:"GK",dorsal:13,born:2003,nat:"ES",mv:100000,oR:6.7 },
-  { name:"Bruno Rielo",pos:"GK",dorsal:4,born:2004,nat:"ES",mv:25000,oR:null },
-  { name:"Javi Labrada",pos:"DF",dorsal:20,born:2003,nat:"ES",mv:100000,oR:6.9 },
-  { name:"Igor Irazu",pos:"DF",dorsal:5,born:2002,nat:"ES",mv:50000,oR:6.5 },
-  { name:"Lucas Puime",pos:"DF",dorsal:null,born:1993,nat:"ES",mv:25000,oR:6.4 },
-  { name:"Julio Cabrera",pos:"LI",dorsal:15,born:2003,nat:"ES",mv:200000,oR:7.1 },
-  { name:"Noel González",pos:"LD",dorsal:19,born:2005,nat:"ES",mv:100000,oR:6.8 },
-  { name:"Samuel Pardo",pos:"LD",dorsal:2,born:2001,nat:"ES",mv:50000,oR:6.3 },
-  { name:"Varo",pos:"LD",dorsal:null,born:1997,nat:"ES",mv:25000,oR:6.2 },
-  { name:"Álvaro Bastida",pos:"MC",dorsal:null,born:2004,nat:"ES",mv:200000,oR:7.0 },
-  { name:"Curro Rivelott",pos:"MC",dorsal:22,born:1999,nat:"ES",mv:150000,oR:7.2 },
-  { name:"Diego Tejón",pos:"MC",dorsal:null,born:2002,nat:"ES",mv:150000,oR:6.6 },
-  { name:"Viti Nieves",pos:"MC",dorsal:23,born:1994,nat:"VE",mv:25000,oR:6.1 },
-  { name:"Roi Currás",pos:"MC",dorsal:null,born:2007,nat:"ES",mv:null,oR:null },
-  { name:"Champi",pos:"MCO",dorsal:null,born:1996,nat:"ES",mv:50000,oR:6.7 },
-  { name:"David Ferreiro",pos:"EI",dorsal:21,born:1988,nat:"ES",mv:50000,oR:6.9 },
-  { name:"Valen Jaichenko",pos:"EI",dorsal:null,born:2002,nat:"AR",mv:25000,oR:6.0 },
-  { name:"Mateo Gandarillas",pos:"ED",dorsal:null,born:2001,nat:"ES",mv:150000,oR:7.3 },
-  { name:"Xabi Domínguez",pos:"ED",dorsal:null,born:2002,nat:"ES",mv:50000,oR:6.5 },
-  { name:"Cristian Carro",pos:"ED",dorsal:15,born:2007,nat:"ES",mv:null,oR:null },
-  { name:"Sergi Baldrich",pos:"DC",dorsal:9,born:2003,nat:"ES",mv:150000,oR:7.4 },
-  { name:"Rufo Sánchez",pos:"DC",dorsal:null,born:1986,nat:"ES",mv:25000,oR:6.8 },
-];
 
 /* ---------------------------------------------------- helpers UI ---------- */
 
@@ -215,14 +172,14 @@ function Bar({ value, color }) {
 
 
 /* Cabeceira de táboa clicable para ordenar. Amosa ▲/▼ na columna activa. */
-function SortTh({ col, label, sort, onClick, bold, title }) {
+function SortTh({ col, label, sort, onClick, bold, title, cls = "" }) {
   const active = sort.col === col;
   const arrow = active ? (sort.dir === "desc" ? " ▾" : " ▴") : "";
   return (
     <th
       onClick={() => onClick(col)}
       title={title}
-      className={`cursor-pointer select-none px-2 py-2.5 text-center font-semibold transition hover:text-neutral-900 ${bold ? "text-neutral-700" : ""} ${active ? "text-neutral-900" : ""}`}
+      className={`${cls} cursor-pointer select-none px-0.5 py-2.5 text-center sm:px-2 font-semibold transition hover:text-neutral-900 ${bold ? "text-neutral-700" : ""} ${active ? "text-neutral-900" : ""}`}
     >
       {label}<span className="text-[10px]">{arrow}</span>
     </th>
@@ -327,10 +284,10 @@ export default function App() {
           ) : (
             <>
               {section === "dashboard" && <Dashboard t={t} onTeamClick={setTeamSlug} />}
-              {section === "matchday" && <Matchday t={t} />}
+              {section === "matchday" && <Matchday t={t} onTeamClick={setTeamSlug} />}
               {section === "analysis" && <Analysis t={t} onTeamClick={setTeamSlug} />}
               {section === "sim" && <Simulator t={t} />}
-              {section === "hub" && <CommandCenter t={t} />}
+              {section === "hub" && <CommandCenter t={t} onTeamClick={setTeamSlug} />}
               {section === "once" && <Lineup t={t} token={null} />}
               {section === "squad" && <Squad t={t} />}
             </>
@@ -1077,6 +1034,9 @@ function AdminPanel({ t, onExit }) {
    O backend devolve nomes canónicos; buscamos o slug para pintar escudos/cor. */
 const NAME_TO_KEY = Object.fromEntries(Object.entries(T).map(([k, v]) => [v.n, k]));
 
+/* oPts − puntos: en gris mentres estea dentro do que move a sorte. */
+const deltaCor = (d, ruido = 3) => (d > ruido ? "#1a8a4a" : d < -ruido ? "#c0392b" : "#737373");
+
 function adaptStandings(apiRows) {
   // Converte a resposta de /api/standings ao formato que usa a táboa.
   return apiRows.map((r) => {
@@ -1085,7 +1045,7 @@ function adaptStandings(apiRows) {
     return {
       k, ...meta,
       pld: r.pld, w: r.w, d: r.d, l: r.l, gf: r.gf, ga: r.ga, gd: r.gd, pts: r.pts,
-      opts: r.oPts ?? 0, xg: r.oPts ?? 0,
+      opts: r.oPts ?? 0, ruido: r.ruido ?? 3,
       F: (r.form || []).slice(-5),
       udo: r.team === "UD Ourense",
       // probabilidades énchense despois desde /api/probs
@@ -1183,7 +1143,7 @@ function TeamProfile({ t, slug, onBack, backLabel }) {
 
   const team = meta(d.team, d.slug);
   const played = d.fixtures.filter((f) => f.played);
-  const upcoming = d.fixtures.filter((f) => !f.played);
+  const upcoming = d.fixtures.filter((f) => !f.played).sort((a, b) => (a.late || false) - (b.late || false) || a.jornada - b.jornada);
   const oDelta = +(d.oPts - d.pts).toFixed(1);
 
   return (
@@ -1213,8 +1173,8 @@ function TeamProfile({ t, slug, onBack, backLabel }) {
       </div>
 
       {/* oPts vs pts */}
-      <div className="mb-4 inline-flex items-center gap-2 rounded-md px-3 py-1.5 text-sm font-semibold" style={{ backgroundColor: oDelta > 0.5 ? "#e7f5ec" : oDelta < -0.5 ? "#fbecea" : "#f3f3f3", color: oDelta > 0.5 ? "#1a8a4a" : oDelta < -0.5 ? "#c0392b" : "#777" }}>
-        {oDelta > 0.5 ? "▲" : oDelta < -0.5 ? "▼" : "="} oPts {d.oPts} vs {d.pts} reais ({oDelta > 0 ? `+${oDelta}` : oDelta})
+      <div className="mb-4 rounded-md bg-white px-3 py-2 text-sm font-semibold ring-1 ring-neutral-200" style={{ color: deltaCor(oDelta, d.ruido) }}>
+        {t.deserves} {Math.abs(oDelta).toFixed(1)} {oDelta > 0 ? t.morePts : t.lessPts} <span className="font-normal text-neutral-500">(oPts {d.oPts} {t.vs} {d.pts} {t.pts})</span>
       </div>
 
       <div className="grid gap-4 md:grid-cols-2">
@@ -1226,25 +1186,13 @@ function TeamProfile({ t, slug, onBack, backLabel }) {
               {(() => { const h = meta(d.next.home, d.next.home_slug), a = meta(d.next.away, d.next.away_slug); return (<>
                 <div className="flex flex-col items-center gap-1"><Crest team={h} size={34} /><span className="text-[11px]" style={h.udo ? { color: RED } : undefined}>{h.n}</span></div>
                 <div className="text-center"><div className="text-xl font-black tabular-nums">{d.next.likely_score[0]}-{d.next.likely_score[1]}</div><div className="text-[9px] uppercase text-neutral-400">{t.mdOGoals}</div>
-                  {d.next.likely_1x2 && (
-                    <div className="mx-auto mt-1 w-fit rounded-full px-2 py-0.5 text-[10px] font-black text-white"
-                      style={{ backgroundColor: d.next.likely_1x2 === "1" ? "#1a8a4a" : d.next.likely_1x2 === "2" ? "#c0392b" : "#888" }}>
-                      {d.next.likely_1x2 === "1" ? h.s : d.next.likely_1x2 === "2" ? a.s : t.mdDraw}
-                    </div>
-                  )}
+                  <div className="mt-1 flex justify-center"><SignoChip v={d.next.likely_1x2} home={h} away={a} t={t} /></div>
                 </div>
                 <div className="flex flex-col items-center gap-1"><Crest team={a} size={34} /><span className="text-[11px]" style={a.udo ? { color: RED } : undefined}>{a.n}</span></div>
               </>); })()}
             </div>
-            <div className="flex h-6 overflow-hidden rounded text-[10px] font-bold text-white">
-              <div className="grid place-items-center" style={{ width: `${d.next.p_win}%`, backgroundColor: "#1a8a4a" }} title={`${t.tpWin}: ${d.next.p_win}%`}>{d.next.p_win >= 12 ? `${d.next.p_win}%` : ""}</div>
-              <div className="grid place-items-center" style={{ width: `${d.next.p_draw}%`, backgroundColor: "#e0a500" }} title={`${t.tpDraw}: ${d.next.p_draw}%`}>{d.next.p_draw >= 12 ? `${d.next.p_draw}%` : ""}</div>
-              <div className="grid place-items-center" style={{ width: `${d.next.p_loss}%`, backgroundColor: "#c0392b" }} title={`${t.tpLoss}: ${d.next.p_loss}%`}>{d.next.p_loss >= 12 ? `${d.next.p_loss}%` : ""}</div>
-            </div>
-            <div className="mt-1 flex justify-between text-[9px] uppercase text-neutral-400">
-              <span>{t.tpWin}</span><span>{t.tpDraw}</span><span>{t.tpLoss}</span>
-            </div>
-            <div className="mt-1 text-center text-[10px] text-neutral-400">{d.next.is_home ? t.tpHome : t.tpAway} · oG {d.next.oGoals_home}-{d.next.oGoals_away}</div>
+            <Bar1X2 vs={[d.next.p_win, d.next.p_draw, d.next.p_loss]} labels={[t.tpWin, t.tpDraw, t.tpLoss]} />
+            <div className="mt-1 text-center text-[10px] text-neutral-400">{d.next.is_home ? t.tpHome : t.tpAway} · {dataCurta(d.next.date, t.lang)} · oGoals {d.next.oGoals_home} – {d.next.oGoals_away}</div>
           </section>
         )}
 
@@ -1262,7 +1210,7 @@ function TeamProfile({ t, slug, onBack, backLabel }) {
                   <Crest team={rv} size={16} />
                   <span className="flex-1 truncate text-neutral-700">{rv.n}</span>
                   <span className="font-bold tabular-nums">{f.gf}-{f.ga}</span>
-                  <span className="grid h-4 w-4 place-items-center rounded-full text-[9px] font-bold text-white" style={{ backgroundColor: col }}>{f.result}</span>
+                  <span className="grid h-4 w-4 place-items-center rounded-full text-[9px] font-bold text-white" style={{ backgroundColor: col }}>{t.res[f.result]}</span>
                 </div>
               );
             })}
@@ -1274,7 +1222,7 @@ function TeamProfile({ t, slug, onBack, backLabel }) {
                   <span className="w-8 text-[9px] uppercase text-neutral-400">{f.is_home ? t.tpHome : t.tpAway}</span>
                   <Crest team={rv} size={16} />
                   <span className="flex-1 truncate text-neutral-600">{rv.n}</span>
-                  <span className="text-[10px] text-neutral-400">{f.date || "—"}</span>
+                  <span className="text-[10px] text-neutral-400">{f.late ? t.late : dataCurta(f.date, t.lang)}</span>
                 </div>
               );
             })}
@@ -1347,9 +1295,9 @@ function TeamProfile({ t, slug, onBack, backLabel }) {
 
           {/* análise textual: Gemini se hai, se non as etiquetas por umbrais */}
           <div className="mt-3 rounded-md bg-neutral-50 p-3 text-xs leading-relaxed text-neutral-700">
-            {d.xg.analysis
+            {d.xg.analysis && t.lang === "gl"
               ? d.xg.analysis
-              : (d.xg.insights || []).map((s, i) => <p key={i} className={i > 0 ? "mt-1.5" : ""}>{s}</p>)}
+              : ((t.lang === "es" && d.xg.insights_es) || d.xg.insights || []).map((s, i) => <p key={i} className={i > 0 ? "mt-1.5" : ""}>{s}</p>)}
           </div>
         </section>
       )}
@@ -1461,14 +1409,16 @@ function Objectives({ t }) {
     <div>
       <p className="mb-3 text-xs text-neutral-500">{t.anObjSub}</p>
       <div className="mb-3 rounded-lg border border-neutral-200 bg-white p-3 text-sm">
-        <span className="font-bold" style={{ color: RED }}>UD Ourense</span> · {d.current_pts} {t.anPts} · {d.remaining} partidos por xogar
+        <span className="font-bold" style={{ color: RED }}>UD Ourense</span> · {d.current_pts} {t.anPts} · {d.remaining} {t.gamesLeft}{d.current_ppg != null ? ` · ${t.ppgNow} ${d.current_ppg.toFixed(2)} ${t.ppg}` : ""}
       </div>
       <div className="grid gap-3 sm:grid-cols-3">
         {goals.map(([label, g, col]) => (
           <div key={label} className="rounded-lg border border-neutral-200 bg-white p-4 text-center">
             <div className="text-xs font-bold uppercase tracking-wide" style={{ color: col }}>{label}</div>
             <div className="mt-2 text-3xl font-black tabular-nums">{g.need}</div>
-            <div className="text-[10px] uppercase text-neutral-400">{t.anNeed} ({t.anThreshold} ~{g.threshold})</div>
+            <div className="text-[10px] uppercase text-neutral-500">{t.anNeed} ({t.anThreshold} ~{g.threshold})</div>
+            <div className="mt-1.5 text-xs font-semibold" style={{ color: g.reachable ? "#525252" : "#c0392b" }}>
+              {!g.reachable ? t.notPossible : g.need > 0 && g.ppg != null ? `${g.ppg.toFixed(2)} ${t.ppg}` : "✓"}</div>
           </div>
         ))}
       </div>
@@ -1477,17 +1427,17 @@ function Objectives({ t }) {
       {d.model && (
         <div className="mt-5 rounded-lg border border-neutral-200 bg-white p-4">
           <div className="mb-1 text-xs font-bold uppercase tracking-wide text-neutral-500">
-            {t.anModelTitle || "Segundo o modelo"}
+            {t.anModelTitle}
           </div>
           <p className="mb-3 text-xs text-neutral-400">
-            {t.anModelSub || "Probabilidade de cada obxectivo e posición proxectada a final de tempada."}
+            {t.anModelSub}
           </p>
 
           {/* posición proxectada */}
           <div className="mb-4 flex items-baseline gap-2">
             <span className="text-3xl font-black tabular-nums">{d.model.proj_pos}º</span>
             <span className="text-xs text-neutral-400">
-              {t.anProjPos || "posición media"} · {t.anRange || "rango"} {d.model.pos_best}º–{d.model.pos_worst}º
+              {t.anProjPos} · {t.anRange.toLowerCase()} {d.model.pos_best}º–{d.model.pos_worst}º
             </span>
           </div>
 
@@ -1530,13 +1480,18 @@ function Compare({ t }) {
       {teams.filter((tm) => tm.k !== exclude).map((tm) => <option key={tm.k} value={tm.k}>{tm.n}</option>)}
     </select>
   );
-  const rowM = (label, a, b, aBetter) => (
-    <div className="grid grid-cols-3 items-center border-t border-neutral-100 py-1.5 text-sm">
-      <span className="text-left font-bold tabular-nums" style={aBetter ? { color: RED } : undefined}>{a}</span>
-      <span className="text-center text-[10px] uppercase text-neutral-400">{label}</span>
-      <span className="text-right font-bold tabular-nums" style={!aBetter ? { color: RED } : undefined}>{b}</span>
-    </div>
-  );
+  // mellor: 1 se gaña o maior, −1 se gaña o menor. Empate: ningún resaltado
+  const rowM = (label, a, b, mellor = 1, fmt = (v) => v) => {
+    const w = a == null || b == null ? 0 : Math.sign(a - b) * mellor;
+    return (
+      <div className="grid grid-cols-3 items-center border-t border-neutral-100 py-1.5 text-sm">
+        <span className="text-left font-bold tabular-nums" style={w > 0 ? { color: RED } : undefined}>{a == null ? "–" : fmt(a)}</span>
+        <span className="text-center text-[10px] uppercase text-neutral-500">{label}</span>
+        <span className="text-right font-bold tabular-nums" style={w < 0 ? { color: RED } : undefined}>{b == null ? "–" : fmt(b)}</span>
+      </div>
+    );
+  };
+  const xg = (d, k) => d.xg?.stats?.[k];
   return (
     <div>
       <p className="mb-3 text-xs text-neutral-500">{t.anCompareSub}</p>
@@ -1548,12 +1503,16 @@ function Compare({ t }) {
             <span className="text-center text-[10px] uppercase text-neutral-400">vs</span>
             <div className="flex justify-end"><Crest team={anMeta(d2.team, d2.slug)} size={40} /></div>
           </div>
-          {rowM(t.pos, `${d1.pos}º`, `${d2.pos}º`, d1.pos < d2.pos)}
-          {rowM(t.pts, d1.pts, d2.pts, d1.pts > d2.pts)}
-          {rowM("oPts", d1.oPts, d2.oPts, d1.oPts > d2.oPts)}
-          {rowM("GF", d1.gf, d2.gf, d1.gf > d2.gf)}
-          {rowM("GC", d1.ga, d2.ga, d1.ga < d2.ga)}
-          {rowM(t.gd, d1.gd, d2.gd, d1.gd > d2.gd)}
+          {rowM(t.pos, d1.pos, d2.pos, -1, (v) => `${v}º`)}
+          {rowM(t.pts, d1.pts, d2.pts)}
+          {rowM("oPts", d1.oPts, d2.oPts)}
+          {rowM(t.gf, d1.gf, d2.gf)}
+          {rowM(t.ga, d1.ga, d2.ga, -1)}
+          {rowM(t.gd, d1.gd, d2.gd)}
+          {rowM(`xG ${t.tpXgForShort}`, xg(d1, "xgf"), xg(d2, "xgf"))}
+          {rowM(`xG ${t.tpXgAgainstShort}`, xg(d1, "xga"), xg(d2, "xga"), -1)}
+          {rowM("% balón", xg(d1, "possession_avg"), xg(d2, "possession_avg"), 1, (v) => `${v}%`)}
+          <div className="grid grid-cols-3 items-center border-t border-neutral-100 pt-2"><div className="flex"><FormDots form={d1.form} /></div><span className="text-center text-[10px] uppercase text-neutral-500">{t.form}</span><div className="flex justify-end"><FormDots form={d2.form} /></div></div>
         </div>
       )}
     </div>
@@ -1582,19 +1541,15 @@ function Dashboard({ t, onTeamClick }) {
     let alive = true;
     (async () => {
       try {
-        // clasificación real; as probabilidades veñen aparte e fusiónanse
-        const [st, pr] = await Promise.all([
-          api.standings(),
-          api.probs().catch(() => []),
-        ]);
+        // primeiro a clasificación, na orde da API (desempate oficial da RFEF)
+        const st = adaptStandings(await api.standings());
         if (!alive) return;
-        const probBySlug = Object.fromEntries((pr || []).map((p) => [p.slug, p]));
-        const adapted = adaptStandings(st).map((r) => {
-          const p = probBySlug[r.k] || {};
-          return { ...r, pC: p.pChamp ?? 0, pP: p.pPO ?? 0, pR: p.pRel ?? 0 };
-        });
-        adapted.sort((a, b) => b.pts - a.pts || b.gd - a.gd || b.gf - a.gf);
-        setRows(adapted);
+        setRows(st);
+        // as probabilidades chegan despois, sen facer esperar á táboa
+        const pr = await api.probs().catch(() => null);
+        if (!alive || !pr) return;
+        const by = Object.fromEntries(pr.map((p) => [p.slug, p]));
+        setRows(st.map((r) => (by[r.k] ? { ...r, pC: by[r.k].pChamp, pP: by[r.k].pPO, pR: by[r.k].pRel, probs: true } : r)));
       } catch {
         // backend durmido/caído: amosamos aviso de recarga, NON datos falsos
         if (alive) { setRows([]); setErr(true); }
@@ -1603,17 +1558,13 @@ function Dashboard({ t, onTeamClick }) {
     return () => { alive = false; };
   }, []);
 
-  // Ordenación por columna. Por defecto: clasificación real (pts, gd, gf).
-  // NOTA: o desempate oficial (enfrontamento directo, etc.) implementarase no
-  // backend máis adiante; aquí ordénase polos campos dispoñibles.
+  // Ordenación por columna. Por defecto, a orde da API: clasificación co desempate oficial.
   const [sort, setSort] = useState({ col: "default", dir: "desc" });
 
   const sorted = useMemo(() => {
     if (!rows) return [];
     const arr = [...rows];
-    if (sort.col === "default") {
-      return arr.sort((a, b) => b.pts - a.pts || b.gd - a.gd || b.gf - a.gf);
-    }
+    if (sort.col === "default") return arr;
     const val = (r) => ({
       pld: r.pld, gf: r.gf, ga: r.ga, gd: r.gd, pts: r.pts,
       opts: r.opts, diff: r.opts - r.pts,
@@ -1648,19 +1599,19 @@ function Dashboard({ t, onTeamClick }) {
         <div className="rounded-lg border border-neutral-200 bg-white p-8 text-center text-sm text-neutral-400">{t.loadErr}</div>
       ) : view === "table" ? (
         <div className="scroll-x rounded-lg border border-neutral-200 bg-white">
-          <table className="w-full min-w-[720px] border-collapse text-sm">
-            <thead className="bg-neutral-100 text-xs uppercase tracking-wide text-neutral-500">
+          <table className="w-full border-collapse text-[13px] sm:min-w-[720px] sm:text-sm">
+            <thead className="bg-neutral-100 text-[11px] uppercase text-neutral-500 sm:text-xs sm:tracking-wide">
               <tr>
                 <th className="px-2 py-2.5 text-center font-semibold">#</th>
                 <th className="px-3 py-2.5 text-left font-semibold">{t.team}</th>
                 <SortTh col="pld" label={t.pld} sort={sort} onClick={toggleSort} />
-                <SortTh col="gf" label={t.gf} sort={sort} onClick={toggleSort} />
-                <SortTh col="ga" label={t.ga} sort={sort} onClick={toggleSort} />
+                <SortTh cls="hidden sm:table-cell" col="gf" label={t.gf} sort={sort} onClick={toggleSort} />
+                <SortTh cls="hidden sm:table-cell" col="ga" label={t.ga} sort={sort} onClick={toggleSort} />
                 <SortTh col="gd" label={t.gd} sort={sort} onClick={toggleSort} />
                 <SortTh col="pts" label={t.pts} sort={sort} onClick={toggleSort} bold />
                 <SortTh col="opts" label={t.oPts} sort={sort} onClick={toggleSort} />
                 <SortTh col="diff" label={t.diff} sort={sort} onClick={toggleSort} title="oPts - Pts" />
-                <th className="px-3 py-2.5 text-center font-semibold">{t.form}</th>
+                <th className="hidden px-3 py-2.5 text-center font-semibold sm:table-cell">{t.form}</th>
               </tr>
             </thead>
             <tbody>
@@ -1673,21 +1624,24 @@ function Dashboard({ t, onTeamClick }) {
                       {z && <span className="absolute left-0 top-0 h-full w-1.5" style={{ backgroundColor: ZONE[z].bar }} />}
                       {i + 1}
                     </td>
-                    <td className="px-3 py-2"><div className="flex items-center gap-2.5"><Crest team={r} /><span className={r.udo ? "font-bold" : "font-medium"} style={r.udo ? { color: RED } : undefined}>{r.n}</span></div></td>
-                    <td className="px-2 py-2 text-center tabular-nums text-neutral-600">{r.pld}</td>
-                    <td className="px-2 py-2 text-center tabular-nums text-neutral-600">{r.gf}</td>
-                    <td className="px-2 py-2 text-center tabular-nums text-neutral-600">{r.ga}</td>
-                    <td className="px-2 py-2 text-center tabular-nums text-neutral-600">{r.gd > 0 ? `+${r.gd}` : r.gd}</td>
-                    <td className="px-2 py-2 text-center font-bold tabular-nums">{r.pts}</td>
-                    <td className="px-2 py-2 text-center tabular-nums text-neutral-500">{r.opts.toFixed(1)}</td>
-                    <td className="px-2 py-2 text-center font-medium tabular-nums" style={{ color: delta > 0.5 ? "#1a8a4a" : delta < -0.5 ? "#c0392b" : "#9a9a9a" }}>{delta > 0 ? `+${delta}` : delta}</td>
-                    <td className="px-3 py-2 text-center"><FormDots form={r.F} /></td>
+                    <td className="px-1.5 py-2 sm:px-3"><div className="flex items-center gap-2 sm:gap-2.5"><Crest team={r} /><span className={"leading-tight " + (r.udo ? "font-bold" : "font-medium")} style={r.udo ? { color: RED } : undefined}>{r.n}</span></div></td>
+                    <td className="px-0.5 py-2 text-center tabular-nums text-neutral-600 sm:px-2">{r.pld}</td>
+                    <td className="hidden px-2 py-2 text-center tabular-nums text-neutral-600 sm:table-cell">{r.gf}</td>
+                    <td className="hidden px-2 py-2 text-center tabular-nums text-neutral-600 sm:table-cell">{r.ga}</td>
+                    <td className="px-0.5 py-2 text-center tabular-nums text-neutral-600 sm:px-2">{r.gd > 0 ? `+${r.gd}` : r.gd}</td>
+                    <td className="px-0.5 py-2 text-center font-bold tabular-nums sm:px-2">{r.pts}</td>
+                    <td className="px-0.5 py-2 text-center tabular-nums text-neutral-500 sm:px-2">{r.opts.toFixed(1)}</td>
+                    <td className="py-2 pl-0.5 pr-2 text-center font-medium tabular-nums sm:px-2" style={{ color: deltaCor(delta, r.ruido) }}>{signed(delta)}</td>
+                    <td className="hidden px-3 py-2 text-center sm:table-cell"><FormDots form={r.F} /></td>
                   </tr>
                 );
               })}
             </tbody>
           </table>
+          <p className="border-t border-neutral-100 px-3 py-2.5 text-[11px] text-neutral-500">{t.diffHelp}</p>
         </div>
+      ) : view === "probs" && !rows.some((r) => r.probs) ? (
+        <Loading text={t.loading} />
       ) : view === "probs" ? (
         <div className="rounded-lg border border-neutral-200 bg-white p-4">
           <div className="mb-3 flex items-baseline justify-between">
@@ -1734,13 +1688,13 @@ function ResumeView({ t, resume }) {
         {resume.map((r, i) => {
           const m = meta(r);
           return (
-            <div key={r.slug || i} className="grid grid-cols-[20px_140px_1fr_auto] items-center gap-2 rounded px-2 py-1" style={m.udo ? { backgroundColor: "#fdecec" } : undefined}>
+            <div key={r.slug || i} className="grid grid-cols-[20px_1fr_auto] items-center sm:grid-cols-[20px_140px_1fr_auto] gap-2 rounded px-2 py-1" style={m.udo ? { backgroundColor: "#fdecec" } : undefined}>
               <span className="text-center text-xs tabular-nums text-neutral-400">{i + 1}</span>
               <div className="flex items-center gap-2">
                 <Crest team={m} size={18} />
                 <span className={`truncate text-xs ${m.udo ? "font-bold" : "text-neutral-700"}`} style={m.udo ? { color: RED } : undefined}>{m.n}</span>
               </div>
-              <div className="flex items-center gap-2">
+              <div className="hidden items-center gap-2 sm:flex">
                 <div className="h-2.5 flex-1 overflow-hidden rounded bg-neutral-200">
                   <div className="h-full rounded" style={{ width: `${(r.resume / maxRes) * 100}%`, backgroundColor: m.udo ? RED : "#2f6fd0" }} />
                 </div>
@@ -1749,7 +1703,7 @@ function ResumeView({ t, resume }) {
                 <span className="font-bold">{r.resume}</span>
                 <span className="text-neutral-400">({r.pts})</span>
                 <span className="w-9 text-right font-medium" style={{ color: r.diff > 0.3 ? "#1a8a4a" : r.diff < -0.3 ? "#c0392b" : "#9a9a9a" }}>
-                  {r.diff > 0 ? `+${r.diff}` : r.diff}
+                  {signed(r.diff)}
                 </span>
               </div>
             </div>
@@ -1773,78 +1727,76 @@ function ProbMini({ label, v, color }) {
 }
 
 /* ============================================================= XORNADA ==== */
-function Matchday({ t }) {
-  const [jornada, setJornada] = useState(null);
-  const [matches, setMatches] = useState(null); // null = cargando
-
+function Matchday({ t, onTeamClick }) {
+  const [md, setMd] = useState(null);          // null = cargando
+  const [rec, setRec] = useState(null);
   useEffect(() => {
     let alive = true;
-    (async () => {
-      try {
-        const md = await api.matchday();
-        if (!alive) return;
-        setJornada(md?.jornada ?? null);
-        setMatches(md?.matches || []);
-      } catch { if (alive) setMatches([]); }
-    })();
+    api.matchday().then((d) => alive && setMd(d)).catch(() => alive && setMd({ matches: [], err: true }));
+    api.modelRecord().then((d) => alive && setRec(d)).catch(() => { /* sen balance: non se amosa */ });
     return () => { alive = false; };
   }, []);
 
-  const meta = (name, slug) => {
-    const k = NAME_TO_KEY[name] || slug;
-    return T[k] ? { ...T[k], k } : { n: name, c: "#888", s: (name || "?").slice(0, 3).toUpperCase(), k: slug };
+  const lado = (team) => (
+    <button onClick={() => onTeamClick(team.k)} className="flex min-w-0 flex-1 flex-col items-center gap-1.5">
+      <Crest team={team} size={38} />
+      <span className={`text-center text-xs leading-tight ${team.udo ? "font-bold" : "text-neutral-700"}`} style={team.udo ? { color: RED } : undefined}>{team.n}</span>
+    </button>
+  );
+  const card = (m) => {
+    const home = anMeta(m.home, m.home_slug), away = anMeta(m.away, m.away_slug), udo = home.udo || away.udo;
+    return (
+      <div key={m.home} className="overflow-hidden rounded-xl border border-neutral-200 bg-white p-4" style={udo ? { borderColor: RED } : undefined}>
+        <div className="flex items-start justify-between gap-2">
+          {lado(home)}
+          <div className="flex flex-col items-center px-2">
+            <div className="text-2xl font-black tabular-nums">{m.likely_score[0]}<span className="mx-1 text-neutral-300">-</span>{m.likely_score[1]}</div>
+            <div className="mb-1 text-[9px] uppercase tracking-wide text-neutral-500">{t.mdOGoals}</div>
+            <SignoChip v={m.likely_1x2} home={home} away={away} t={t} />
+          </div>
+          {lado(away)}
+        </div>
+        <div className="mt-3"><Bar1X2 vs={[m.p_home, m.p_draw, m.p_away]} labels={[`1 ${home.s}`, "X", `2 ${away.s}`]} /></div>
+        <div className="mt-2 flex flex-wrap justify-between gap-x-3 border-t border-neutral-100 pt-2 text-[11px] tabular-nums text-neutral-500">
+          <span>{t.mdTop}: {m.top_scores.map((x) => `${x.h}-${x.a} (${x.p}%)`).join(" · ")}</span>
+          <span>oGoals {m.oGoals_home.toFixed(1)} – {m.oGoals_away.toFixed(1)}</span>
+        </div>
+      </div>
+    );
   };
-
+  const data = md?.matches?.[0]?.date;
   return (
     <div>
-      <SectionHead title={t.mdTitle} sub={jornada ? `${t.jornada} ${jornada} · ${t.mdSub}` : t.mdSub} />
-      {matches === null ? (
-        <div className="rounded-lg border border-neutral-200 bg-white p-8 text-center text-sm text-neutral-400">···</div>
-      ) : matches.length === 0 ? (
-        <div className="rounded-lg border border-neutral-200 bg-white p-8 text-center text-sm text-neutral-400">{t.mdNoData}</div>
-      ) : (
-        <div className="grid gap-3 sm:grid-cols-2">
-          {matches.map((m, i) => {
-            const home = meta(m.home, m.home_slug), away = meta(m.away, m.away_slug);
-            const ls = m.likely_score || [0, 0];
-            return (
-              <div key={i} className="overflow-hidden rounded-xl border border-neutral-200 bg-white">
-                {/* emparejamento + marcador esperado */}
-                <div className="flex items-center justify-between gap-2 px-4 pt-4">
-                  <div className="flex min-w-0 flex-1 flex-col items-center gap-1.5">
-                    <Crest team={home} size={38} />
-                    <span className={`text-center text-xs leading-tight ${home.udo ? "font-bold" : "text-neutral-700"}`} style={home.udo ? { color: RED } : undefined}>{home.n}</span>
-                  </div>
-                  <div className="flex flex-col items-center px-2">
-                    <div className="text-2xl font-black tabular-nums">{ls[0]}<span className="mx-1 text-neutral-300">-</span>{ls[1]}</div>
-                    <div className="text-[9px] uppercase tracking-wide text-neutral-400">{t.mdOGoals}</div>
-                    {m.likely_1x2 && (
-                      <div className="mt-1 rounded-full px-2 py-0.5 text-[10px] font-black text-white"
-                        style={{ backgroundColor: m.likely_1x2 === "1" ? "#1a8a4a" : m.likely_1x2 === "2" ? "#c0392b" : "#e0d56f" }}>
-                        {m.likely_1x2 === "1" ? `1 ${home.s}` : m.likely_1x2 === "2" ? `2 ${away.s}` : t.mdDraw}
-                      </div>
-                    )}
-                  </div>
-                  <div className="flex min-w-0 flex-1 flex-col items-center gap-1.5">
-                    <Crest team={away} size={38} />
-                    <span className={`text-center text-xs leading-tight ${away.udo ? "font-bold" : "text-neutral-700"}`} style={away.udo ? { color: RED } : undefined}>{away.n}</span>
-                  </div>
-                </div>
-                {/* barra de probabilidades 1-X-2 */}
-                <div className="mt-3 px-4 pb-4">
-                  <div className="flex h-6 overflow-hidden rounded text-[10px] font-bold text-white">
-                    <div className="grid place-items-center" style={{ width: `${m.p_home}%`, backgroundColor: "#1a8a4a" }} title={`1: ${m.p_home}%`}>{m.p_home >= 12 ? `${m.p_home}%` : ""}</div>
-                    <div className="grid place-items-center" style={{ width: `${m.p_draw}%`, backgroundColor: "#e0d56f" }} title={`X: ${m.p_draw}%`}>{m.p_draw >= 12 ? `${m.p_draw}%` : ""}</div>
-                    <div className="grid place-items-center" style={{ width: `${m.p_away}%`, backgroundColor: "#c0392b" }} title={`2: ${m.p_away}%`}>{m.p_away >= 12 ? `${m.p_away}%` : ""}</div>
-                  </div>
-                  <div className="mt-1 flex justify-between text-[9px] uppercase text-neutral-400">
-                    <span>1 {home.s}</span><span>X</span><span>2 {away.s}</span>
-                  </div>
-                </div>
-              </div>
-            );
-          })}
-        </div>
+      <SectionHead title={t.mdTitle} sub={md?.jornada ? `${t.jornada} ${md.jornada}${data ? ` · ${dataCurta(data, t.lang)}` : ""} · ${t.mdSub}` : t.mdSub} />
+      {md === null ? <Loading text={t.loading} /> : md.matches.length === 0 ? (
+        <div className="rounded-lg border border-neutral-200 bg-white p-8 text-center text-sm text-neutral-500">{md.err ? t.errLoad : t.mdNoData}</div>
+      ) : <div className="grid gap-3 sm:grid-cols-2">{md.matches.map(card)}</div>}
+      {md?.aprazados?.length > 0 && <>
+        <h2 className="mb-2 mt-6 text-sm font-bold">{t.mdLate}</h2>
+        <div className="grid gap-3 sm:grid-cols-2">{md.aprazados.map(card)}</div>
+      </>}
+      {rec?.last && (
+        <section className="mt-6 rounded-lg border border-neutral-200 bg-white p-4">
+          <h2 className="text-sm font-bold">{t.mdRecord}</h2>
+          <p className="mb-3 text-xs text-neutral-500">{t.mdRecordSub(rec.last.jornada)}</p>
+          <table className="w-full text-xs">
+            <thead><tr className="text-[10px] uppercase text-neutral-500"><th /><th className="px-2 py-1 font-medium">{t.mdPred}</th><th className="px-2 py-1 font-medium">{t.mdReal}</th><th className="w-7" /></tr></thead>
+            <tbody>
+              {rec.last.matches.map((m) => {
+                const h = anMeta(m.home, m.home_slug), a = anMeta(m.away, m.away_slug), udo = h.udo || a.udo;
+                return (
+                  <tr key={m.home} className="border-t border-neutral-100">
+                    <td className="py-1.5"><span className="flex items-center gap-1.5"><Crest team={h} size={18} /><span className="truncate" style={udo ? { color: RED, fontWeight: 700 } : undefined}>{h.s} – {a.s}</span><Crest team={a} size={18} /></span></td>
+                    <td className="text-center tabular-nums text-neutral-500">{m.likely_score[0]}-{m.likely_score[1]}</td>
+                    <td className="text-center font-bold tabular-nums">{m.hg}-{m.ag}</td>
+                    <td className="text-right font-bold" style={{ color: m.signo ? "#1a8a4a" : "#b0b0b0" }}>{m.exacto ? "✓✓" : m.signo ? "✓" : "✗"}</td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+          <p className="mt-3 text-xs text-neutral-600">{t.mdTotal(rec.total)}</p>
+        </section>
       )}
     </div>
   );
@@ -1872,7 +1824,9 @@ function Simulator({ t }) {
         setBase(b);
         const ds = (mds?.jornadas || []).map((jd) => ({
           jornada: jd.jornada,
+          key: jd.jornada ?? "late",
           fixtures: jd.matches.map((m) => [NAME_TO_KEY[m.home] || m.home_slug, NAME_TO_KEY[m.away] || m.away_slug]),
+          names: jd.matches.map((m) => [m.home, m.away]),
         }));
         setDays(ds);
       } catch {
@@ -1883,7 +1837,7 @@ function Simulator({ t }) {
   }, []);
 
   const baseOrder = useMemo(
-    () => base ? Object.values(base).sort((a, b) => b.pts - a.pts || b.gd - a.gd).map((r) => r.k) : [],
+    () => base ? Object.keys(base) : [],      // a orde da API: clasificación oficial
     [base]
   );
 
@@ -1893,15 +1847,32 @@ function Simulator({ t }) {
     const map = Object.fromEntries(Object.entries(base).map(([k, v]) => [k, { ...v }]));
     days.forEach((day) => {
       day.fixtures.forEach(([h, a], i) => {
-        const res = results[`${day.jornada}:${i}`];
+        const res = results[`${day.key}:${i}`];
         if (!res || !map[h] || !map[a]) return;
         if (res === "1") { map[h].pts += 3; map[h].gd += 1; map[a].gd -= 1; }
-        else if (res === "2") { map[a].pts += 3; map[a].gd -= 1; map[h].gd += 1; }
+        else if (res === "2") { map[a].pts += 3; map[a].gd += 1; map[h].gd -= 1; }
         else { map[h].pts += 1; map[a].pts += 1; }
       });
     });
-    return Object.values(map).sort((x, y) => y.pts - x.pts || y.gd - x.gd);
-  }, [results, base, days]);
+    // a igualdade, queda a orde oficial de partida
+    return Object.values(map).sort((x, y) => y.pts - x.pts || y.gd - x.gd || baseOrder.indexOf(x.k) - baseOrder.indexOf(y.k));
+  }, [results, base, days, baseOrder]);
+
+  // probabilidades da UDO, agora e cos resultados fixados (o resto simúlase)
+  const [udoNow, setUdoNow] = useState(null);
+  const [udoThen, setUdoThen] = useState(null);
+  const daUdo = (ps) => ps.find((p) => p.slug === "ourense");
+  useEffect(() => { let a = true; api.probs().then((p) => a && setUdoNow(daUdo(p))).catch(() => {}); return () => { a = false; }; }, []);
+  useEffect(() => {
+    const fx = (days || []).flatMap((d) => d.names.map(([home, away], i) => {
+      const v = results[`${d.key}:${i}`];
+      return v && { home, away, hg: v === "1" ? 1 : 0, ag: v === "2" ? 1 : 0 };
+    })).filter(Boolean);
+    if (!fx.length) { setUdoThen(null); return undefined; }
+    let a = true;
+    const id = setTimeout(() => api.simulate(fx, 10000).then((d) => a && setUdoThen(daUdo(d.probs))).catch(() => a && setUdoThen(null)), 400);
+    return () => { a = false; clearTimeout(id); };
+  }, [results, days]);
 
   const zoneOf = (i) => (i === 0 ? "promo" : i <= 4 ? "po" : i >= 15 ? "rel" : null);
   const fixedCount = Object.keys(results).filter((k) => results[k]).length;
@@ -1923,14 +1894,14 @@ function Simulator({ t }) {
       )} />
 
       {/* pestanas de xornadas */}
-      <div className="mb-4 inline-flex gap-1 rounded-lg border border-neutral-200 bg-white p-1">
+      <div className="scroll-x mb-4 inline-flex max-w-full gap-1 rounded-lg border border-neutral-200 bg-white p-1">
         {days.map((d, i) => {
-          const fixedInDay = d.fixtures.filter((_, idx) => results[`${d.jornada}:${idx}`]).length;
+          const fixedInDay = d.fixtures.filter((_, idx) => results[`${d.key}:${idx}`]).length;
           return (
-            <button key={d.jornada} onClick={() => setActiveDay(i)}
-              className={`tap rounded-md px-3 py-1.5 text-sm font-medium transition ${activeDay === i ? "text-white" : "text-neutral-600 hover:bg-neutral-100"}`}
+            <button key={d.key} onClick={() => setActiveDay(i)}
+              className={`tap shrink-0 whitespace-nowrap rounded-md px-3 py-1.5 text-sm font-medium transition ${activeDay === i ? "text-white" : "text-neutral-600 hover:bg-neutral-100"}`}
               style={activeDay === i ? { backgroundColor: RED } : undefined}>
-              {t.jornada} {d.jornada}{fixedInDay > 0 ? ` ·${fixedInDay}` : ""}
+              {d.jornada ? <><span className="hidden sm:inline">{t.jornada} </span><span className="sm:hidden">{t.tpJ}</span>{d.jornada}</> : t.simLate}{fixedInDay > 0 ? ` ·${fixedInDay}` : ""}
             </button>
           );
         })}
@@ -1941,7 +1912,7 @@ function Simulator({ t }) {
           {fixtures.map(([h, a], i) => {
             const th = T[h] ? { ...T[h], k: h } : { n: h, c: "#888", s: "?", k: h };
             const ta = T[a] ? { ...T[a], k: a } : { n: a, c: "#888", s: "?", k: a };
-            const rkey = `${day.jornada}:${i}`;
+            const rkey = `${day.key}:${i}`;
             return (
             <div key={i} className="flex items-center justify-between gap-1.5 rounded-md border border-neutral-100 px-2 py-2">
               <div className="flex min-w-0 flex-1 items-center justify-end gap-1">
@@ -1963,6 +1934,25 @@ function Simulator({ t }) {
           ); })}
         </div>
       </section>
+
+      {udoNow && (
+        <section className="mb-5 rounded-lg border border-neutral-200 bg-white p-4">
+          <h3 className="mb-2 text-sm font-bold">{t.simUdo}</h3>
+          <div className="grid grid-cols-3 gap-2 text-center">
+            {[[t.safety, (p) => 100 - p.pRel], [t.playoff, (p) => p.pPO], [t.anProjPos, (p) => p.avgPos]].map(([label, f], i) => {
+              const u = i === 2 ? "º" : "%", a = f(udoNow), b = udoThen && f(udoThen), d = b == null ? 0 : +(b - a).toFixed(1) * (i === 2 ? -1 : 1);
+              return (
+                <div key={label} className="rounded bg-neutral-50 p-2">
+                  <div className="text-[10px] uppercase text-neutral-500">{label}</div>
+                  <div className="text-xl font-black tabular-nums" style={{ color: d > 0 ? "#1a8a4a" : d < 0 ? "#c0392b" : undefined }}>{(b ?? a).toFixed(1)}{u}</div>
+                  {b != null && <div className="text-[10px] tabular-nums text-neutral-500">{t.simNow}: {a.toFixed(1)}{u}</div>}
+                </div>
+              );
+            })}
+          </div>
+          <p className="mt-2 text-[11px] text-neutral-500">{fixedCount ? t.simThen : t.simHint}</p>
+        </section>
+      )}
 
       <section className="rounded-lg border border-neutral-200 bg-white">
         <h3 className="border-b border-neutral-100 px-4 py-3 text-sm font-bold">{t.proj}</h3>
@@ -1988,15 +1978,9 @@ function Simulator({ t }) {
 }
 
 /* Fallback do Centro de Mando (mentres non hai datos reais / liga sen empezar). */
-const MOCK_HUB = {
-  usPos: "-", themPos: "-",
-  us: { pts: 0, gf: 0, ga: 0, form: [] },
-  them: { pts: 0, gf: 0, ga: 0, form: [] },
-};
 
 /* ======================================================= CENTRO DE MANDO == */
-function CommandCenter({ t }) {
-  // Estado inicial = mock (fallback mentres non cargue ou se a liga non empezou).
+function CommandCenter({ t, onTeamClick }) {
   const [data, setData] = useState(null);
 
   useEffect(() => {
@@ -2010,41 +1994,16 @@ function CommandCenter({ t }) {
         ]);
         if (!alive) return;
         setData({ next: nx?.next || null, vs, evo: ev?.evolution || [] });
-      } catch { /* queda o mock */ }
+      } catch { if (alive) setData({}); }
     })();
     return () => { alive = false; };
   }, []);
 
-  // ---- valores: reais se hai datos, mock se non ----
-  const vs = data?.vs;
+  const vs = data?.vs?.them ? data.vs : null;
   const nx = data?.next;
-  const usName = "UD Ourense";
-  const themName = vs?.them?.team || nx?.away && nx.home === usName ? nx?.away : (vs?.them?.team || "CD Mirandés");
-
-  // metadatos de escudo/cor por nome
-  const teamMeta = (name) => {
-    const k = NAME_TO_KEY[name];
-    return T[k] ? { ...T[k], k } : { n: name, c: "#888", s: (name || "?").slice(0, 3).toUpperCase(), k: "" };
-  };
-  const us = teamMeta(usName);
-  const them = teamMeta(vs?.them?.team || "CD Mirandés");
-
-  const usPos = vs?.us?.pos ?? MOCK_HUB.usPos;
-  const themPos = vs?.them?.pos ?? MOCK_HUB.themPos;
-  const usStats = vs?.us || MOCK_HUB.us;
-  const themStats = vs?.them || MOCK_HUB.them;
-
-  // próximo partido: quen é local?
-  const udoIsHome = nx ? nx.home === usName : false;
-  const exp = nx?.expected;
-  // 1-X-2 desde a óptica da UDO
-  const win = exp ? Math.round((udoIsHome ? exp.home_win : exp.away_win) * 100) : 28;
-  const draw = exp ? Math.round(exp.draw * 100) : 23;
-  const loss = exp ? Math.round((udoIsHome ? exp.away_win : exp.home_win) * 100) : 49;
-  const ogHome = exp?.oGoals_home ?? (udoIsHome ? 1.94 : 2.81);
-  const ogAway = exp?.oGoals_away ?? (udoIsHome ? 2.81 : 1.94);
-  // marcador esperado en orde LOCAL-VISITANTE (coherente cos escudos)
-  const likely = exp?.likely_score || [1, 1];
+  const us = anMeta("UD Ourense", "ourense");
+  const udoIsHome = nx?.home === "UD Ourense";
+  const them = nx ? (udoIsHome ? anMeta(nx.away, nx.away_slug) : anMeta(nx.home, nx.home_slug)) : null;
 
   // evolución: SÓ datos reais. Se a liga aínda non empezou, queda baleiro e
   // amosaremos un aviso en vez de datos inventados.
@@ -2054,15 +2013,13 @@ function CommandCenter({ t }) {
   const gap = evo.length ? evo[evo.length-1][2] - evo[evo.length-1][1] : 0;
   const hasEvo = evo.length > 0;
 
-  const next = { win, draw, loss, likely };
-
   if (data === null) {
-    return <div><SectionHead title="UD Ourense" sub={t.nav.hub} accent /><Loading text={t.loading} /></div>;
+    return <div><SectionHead title="UD Ourense" sub={t.season} accent /><Loading text={t.loading} /></div>;
   }
 
   return (
     <div>
-      <SectionHead title="UD Ourense" sub={t.nav.hub} accent />
+      <SectionHead title="UD Ourense" sub={vs ? `${vs.us.pos}º · ${vs.us.pts} ${t.pts}` : t.season} accent />
       {nx && (
         <a href={api.reportUrl()} target="_blank" rel="noopener noreferrer"
           className="tap mb-4 flex items-center justify-center gap-2 rounded-lg py-3 text-sm font-bold text-white"
@@ -2070,63 +2027,50 @@ function CommandCenter({ t }) {
           {t.reportBtn || "↓ Descargar informe do próximo partido (PDF)"}
         </a>
       )}
+      {!nx ? <div className="rounded-lg border border-neutral-200 bg-white p-8 text-center text-sm text-neutral-500">{data.vs || data.evo?.length ? t.mdNoData : t.errLoad}</div> : (
       <div className="grid gap-4 md:grid-cols-2">
-        {/* próximo partido */}
+        {/* próximo partido: local á esquerda, visitante á dereita; as barras, dende a UDO */}
         <section className="rounded-lg border border-neutral-200 bg-white p-4">
-          <h3 className="mb-3 text-xs font-bold uppercase tracking-wide text-neutral-500">{t.hubNext}</h3>
-          <div className="mb-3 flex items-center justify-center gap-3">
-            {(() => {
-              // local á esquerda, visitante á dereita
-              const homeTeam = udoIsHome ? us : them;
-              const awayTeam = udoIsHome ? them : us;
-              const cell = (tm) => (
-                <div className="flex flex-col items-center gap-1">
-                  <Crest team={tm} size={40} />
-                  <span className={`text-xs ${tm.udo ? "font-bold" : "text-neutral-600"}`} style={tm.udo ? { color: RED } : undefined}>{tm.n}</span>
-                </div>
-              );
-              return (<>{cell(homeTeam)}<span className="text-neutral-300">vs</span>{cell(awayTeam)}</>);
-            })()}
-          </div>
-          <div className="mb-1 flex h-7 overflow-hidden rounded">
-            <div className="grid place-items-center text-[10px] font-bold text-white" style={{ width: `${next.win}%`, backgroundColor: "#1a8a4a" }}>{next.win}%</div>
-            <div className="grid place-items-center text-[10px] font-bold text-white" style={{ width: `${next.draw}%`, backgroundColor: "#9a9a9a" }}>{next.draw}%</div>
-            <div className="grid place-items-center text-[10px] font-bold text-white" style={{ width: `${next.loss}%`, backgroundColor: "#c0392b" }}>{next.loss}%</div>
-          </div>
-          <div className="mb-3 flex justify-between text-[10px] text-neutral-500"><span>{t.win}</span><span>{t.draw}</span><span>{t.loss}</span></div>
-          <div className="grid grid-cols-2 gap-2 text-center">
-            <div className="rounded bg-neutral-50 p-2"><div className="text-[10px] text-neutral-500">{t.likely}</div><div className="text-xl font-black tabular-nums">{next.likely[0]}-{next.likely[1]}</div></div>
-            <div className="rounded bg-neutral-50 p-2">
-              <div className="text-[10px] text-neutral-500">oGoals</div>
-              <div className="flex items-center justify-center gap-2">
-                <div className="flex flex-col items-center">
-                  <span className="text-xl font-black tabular-nums">{ogHome}</span>
-                  <span className="text-[9px] uppercase text-neutral-400">{(udoIsHome ? us : them).s}</span>
-                </div>
-                <span className="text-neutral-300">·</span>
-                <div className="flex flex-col items-center">
-                  <span className="text-xl font-black tabular-nums">{ogAway}</span>
-                  <span className="text-[9px] uppercase text-neutral-400">{(udoIsHome ? them : us).s}</span>
-                </div>
+          <h3 className="mb-3 text-xs font-bold uppercase tracking-wide text-neutral-500">{t.hubNext} · {t.tpJ}{nx.jornada} · {dataCurta(nx.date, t.lang)}</h3>
+          <div className="mb-3 flex items-start justify-center gap-3">
+            {[udoIsHome ? us : them, null, udoIsHome ? them : us].map((tm, i) => tm ? (
+              <button key={i} onClick={() => onTeamClick(tm.k)} className="flex w-24 flex-col items-center gap-1">
+                <Crest team={tm} size={40} />
+                <span className={`text-center text-xs leading-tight ${tm.udo ? "font-bold" : "text-neutral-600"}`} style={tm.udo ? { color: RED } : undefined}>{tm.n}</span>
+              </button>
+            ) : (
+              <div key={i} className="text-center">
+                <div className="text-3xl font-black tabular-nums">{nx.likely_score[0]}<span className="mx-1 text-neutral-300">-</span>{nx.likely_score[1]}</div>
+                <div className="text-[9px] uppercase tracking-wide text-neutral-500">{t.mdOGoals}</div>
               </div>
-            </div>
+            ))}
+          </div>
+          <Bar1X2 vs={udoIsHome ? [nx.p_home, nx.p_draw, nx.p_away] : [nx.p_away, nx.p_draw, nx.p_home]} labels={[t.win, t.draw, t.loss]} />
+          <div className="mt-3 flex flex-wrap justify-between gap-x-3 border-t border-neutral-100 pt-2 text-[11px] tabular-nums text-neutral-500">
+            <span>{t.mdTop}: {nx.top_scores.map((x) => `${x.h}-${x.a} (${x.p}%)`).join(" · ")}</span>
+            <span>oGoals {nx.oGoals_home.toFixed(1)} – {nx.oGoals_away.toFixed(1)}</span>
           </div>
         </section>
 
         {/* cara a cara */}
-        <section className="rounded-lg border border-neutral-200 bg-white p-4">
-          <h3 className="mb-3 text-xs font-bold uppercase tracking-wide text-neutral-500">{t.h2h}</h3>
-          <div className="mb-2 grid grid-cols-3 items-center"><div className="flex justify-start"><Crest team={us} size={28} /></div><span /><div className="flex justify-end"><Crest team={them} size={28} /></div></div>
-          {[[t.pos, `${usPos}º`, `${themPos}º`, usPos < themPos],[t.pts, usStats.pts, themStats.pts, usStats.pts > themStats.pts],["GF", usStats.gf, themStats.gf, usStats.gf > themStats.gf],["GC", usStats.ga, themStats.ga, usStats.ga < themStats.ga]].map(([label, a, b, better]) => (
-            <div key={label} className="grid grid-cols-3 items-center py-1 text-sm">
-              <span className="text-left font-bold tabular-nums" style={better ? { color: RED } : { color: "#bbb" }}>{a}</span>
-              <span className="text-center text-[10px] uppercase text-neutral-400">{label}</span>
-              <span className={`text-right font-bold tabular-nums ${!better ? "" : "text-neutral-400"}`}>{b}</span>
-            </div>
-          ))}
-          <div className="grid grid-cols-3 items-center pt-1"><div className="flex justify-start"><FormDots form={usStats.form || []} /></div><span className="text-center text-[10px] uppercase text-neutral-400">{t.hubForm}</span><div className="flex justify-end"><FormDots form={themStats.form || []} /></div></div>
-        </section>
-      </div>
+        {vs && (
+          <section className="rounded-lg border border-neutral-200 bg-white p-4">
+            <h3 className="mb-3 text-xs font-bold uppercase tracking-wide text-neutral-500">{t.h2h}</h3>
+            <div className="mb-2 flex justify-between"><Crest team={us} size={28} /><Crest team={them} size={28} /></div>
+            {[[t.pos, "pos", -1], [t.pts, "pts", 1], [t.gf, "gf", 1], [t.ga, "ga", -1], [t.elo, "elo", 1]].map(([label, k, mellor]) => {
+              const a = vs.us[k], b = vs.them[k], w = Math.sign(a - b) * mellor, f = (v) => (k === "pos" ? `${v}º` : v);
+              return (
+                <div key={k} className="grid grid-cols-3 items-center py-1 text-sm tabular-nums">
+                  <span className={`text-left ${w > 0 ? "font-bold" : "text-neutral-500"}`} style={w > 0 ? { color: RED } : undefined}>{f(a)}</span>
+                  <span className="text-center text-[10px] uppercase text-neutral-500">{label}</span>
+                  <span className={`text-right ${w < 0 ? "font-bold" : "text-neutral-500"}`}>{f(b)}</span>
+                </div>
+              );
+            })}
+            <div className="grid grid-cols-3 items-center pt-1"><div className="flex justify-start"><FormDots form={vs.us.form || []} /></div><span className="text-center text-[10px] uppercase text-neutral-500">{t.hubForm}</span><div className="flex justify-end"><FormDots form={vs.them.form || []} /></div></div>
+          </section>
+        )}
+      </div>)}
 
       {/* rendimiento */}
       <section className="mt-4 rounded-lg border border-neutral-200 bg-white p-4">
@@ -2134,8 +2078,8 @@ function CommandCenter({ t }) {
         <p className="mb-3 text-xs text-neutral-500">{t.perfSub}</p>
         {hasEvo ? (
           <>
-            <div className="mb-3 inline-flex items-center gap-1.5 rounded-md px-3 py-1 text-sm font-bold" style={{ backgroundColor: gap > 0.5 ? "#fbecea" : "#e7f5ec", color: gap > 0.5 ? "#c0392b" : "#1a8a4a" }}>
-              {gap > 0.5 ? "▼" : "▲"} {t.deserves} {Math.abs(gap).toFixed(1)} {gap > 0 ? t.morePts : t.lessPts}
+            <div className="mb-3 inline-flex items-center gap-1.5 rounded-md px-3 py-1 text-sm font-bold" style={{ backgroundColor: "#f5f5f5", color: deltaCor(gap, 0.77 * Math.sqrt(evo.length)) }}>
+              {t.deserves} {Math.abs(gap).toFixed(1)} {gap > 0 ? t.morePts : t.lessPts}
             </div>
             <EvoChart evo={evo} t={t} />
           </>
@@ -2148,20 +2092,20 @@ function CommandCenter({ t }) {
 }
 
 function EvoChart({ evo }) {
-  const W = 600, H = 180, pad = { l: 28, r: 12, t: 12, b: 20 };
+  const W = window.innerWidth < 640 ? 340 : 600, H = 180, pad = { l: 28, r: 12, t: 12, b: 20 };
   const maxY = Math.ceil(Math.max(...evo.map((e) => Math.max(e[1], e[2]))) + 1);
-  const x = (j) => pad.l + ((j - 1) / (evo.length - 1)) * (W - pad.l - pad.r);
+  const x = (i) => pad.l + (evo.length > 1 ? i / (evo.length - 1) : 0.5) * (W - pad.l - pad.r);
   const y = (v) => H - pad.b - (v / maxY) * (H - pad.t - pad.b);
-  const path = (idx) => evo.map((e, i) => `${i ? "L" : "M"}${x(e[0]).toFixed(1)},${y(e[idx]).toFixed(1)}`).join(" ");
-  const area = evo.map((e, i) => `${i ? "L" : "M"}${x(e[0]).toFixed(1)},${y(e[2]).toFixed(1)}`).join(" ") + " " + [...evo].reverse().map((e) => `L${x(e[0]).toFixed(1)},${y(e[1]).toFixed(1)}`).join(" ") + " Z";
+  const path = (idx) => evo.map((e, i) => `${i ? "L" : "M"}${x(i).toFixed(1)},${y(e[idx]).toFixed(1)}`).join(" ");
+  const area = evo.map((e, i) => `${i ? "L" : "M"}${x(i).toFixed(1)},${y(e[2]).toFixed(1)}`).join(" ") + " " + [...evo].reverse().map((e, i) => `L${x(evo.length - 1 - i).toFixed(1)},${y(e[1]).toFixed(1)}`).join(" ") + " Z";
   return (
     <svg viewBox={`0 0 ${W} ${H}`} className="w-full" style={{ maxHeight: 220 }}>
-      {Array.from({ length: maxY + 1 }).map((_, i) => i % 3 === 0 ? <line key={i} x1={pad.l} x2={W - pad.r} y1={y(i)} y2={y(i)} stroke="#eee" /> : null)}
-      {evo.map((e) => <text key={e[0]} x={x(e[0])} y={H - 6} textAnchor="middle" fontSize="8" fill="#aaa">{e[0]}</text>)}
+      {Array.from({ length: maxY + 1 }).map((_, i) => i % 5 === 0 ? <g key={i}><line x1={pad.l} x2={W - pad.r} y1={y(i)} y2={y(i)} stroke="#eee" /><text x={pad.l - 6} y={y(i) + 3} textAnchor="end" fontSize="9" fill="#737373">{i}</text></g> : null)}
+      {evo.map((e, i) => <text key={e[0]} x={x(i)} y={H - 6} textAnchor="middle" fontSize="9" fill="#737373">{e[0]}</text>)}
       <path d={area} fill="#c0392b12" />
       <path d={path(2)} fill="none" stroke="#9a9a9a" strokeWidth="2" strokeDasharray="4 3" />
       <path d={path(1)} fill="none" stroke={RED} strokeWidth="2.5" />
-      {evo.map((e) => <circle key={e[0]} cx={x(e[0])} cy={y(e[1])} r="2.5" fill={RED} />)}
+      {evo.map((e, i) => <circle key={e[0]} cx={x(i)} cy={y(e[1])} r="2.5" fill={RED} />)}
     </svg>
   );
 }
@@ -2357,8 +2301,8 @@ function Squad({ t }) {
               {p.born ? `${2026 - p.born} ${t.years} · ` : ""}{p.nat}
             </div>
             {p.note && <div className="mt-1.5 line-clamp-2 text-[11px] italic text-neutral-500">"{p.note}"</div>}
-            {p.games > 0 && <div className="mt-2 border-t border-neutral-100 pt-1.5 text-xs"><span className="text-neutral-400">{t.games || "Partidos"}: </span><span className="font-semibold text-neutral-700">{p.games}</span>
-              {p.achega != null && <span className="float-right"><span className="text-neutral-400">{t.contrib}: </span><span className="font-semibold tabular-nums text-neutral-700">{signed(p.achega)}</span></span>}</div>}
+            {p.games > 0 && <div className="mt-2 flex flex-wrap justify-between gap-x-2 border-t border-neutral-100 pt-1.5 text-[11px]"><span><span className="text-neutral-500">{t.games}: </span><span className="font-semibold text-neutral-700">{p.games}</span></span>
+              {p.achega != null && <span><span className="text-neutral-500">{t.contrib}: </span><span className="font-semibold tabular-nums text-neutral-700">{signed(p.achega)}</span></span>}</div>}
           </div>
         ))}
       </div>

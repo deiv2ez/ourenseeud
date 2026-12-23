@@ -16,6 +16,29 @@ export function ratingColor(r) {
   return "#c0392b";
 }
 
+/* 1-X-2: mesmas cores en toda a app */
+export const SIGNO = { 1: "#1a8a4a", X: "#b07f00", 2: "#c0392b" };
+
+/* "2027-01-03" → "3 xan" */
+const MESES = { gl: "xan feb mar abr mai xuñ xul ago set out nov dec".split(" "), es: "ene feb mar abr may jun jul ago sep oct nov dic".split(" ") };
+export const dataCurta = (d, lang = "gl") => { const m = /^\d{4}-(\d\d)-(\d\d)/.exec(d || ""); return m ? `${+m[2]} ${MESES[lang][+m[1] - 1]}` : "—"; };
+
+/* Barra de probabilidades: [vitoria ou 1, empate, derrota ou 2] */
+export function Bar1X2({ vs, labels }) {
+  return (
+    <>
+      <div className="flex h-6 gap-0.5 overflow-hidden rounded text-[11px] font-bold text-white">
+        {vs.map((v, i) => <div key={i} className="grid place-items-center" style={{ width: `${v}%`, backgroundColor: [SIGNO[1], SIGNO.X, SIGNO[2]][i] }} title={`${labels[i]}: ${v}%`}>{v >= 12 ? `${v}%` : ""}</div>)}
+      </div>
+      <div className="mt-1 flex justify-between text-[10px] uppercase text-neutral-500">{labels.map((l) => <span key={l}>{l}</span>)}</div>
+    </>
+  );
+}
+
+export function SignoChip({ v, home, away, t }) {
+  return <span className="rounded-full px-2 py-0.5 text-[10px] font-black text-white" style={{ backgroundColor: SIGNO[v] }}>{v === "1" ? `1 ${home.s}` : v === "2" ? `2 ${away.s}` : t.mdDraw}</span>;
+}
+
 export const signed = (v) => (v == null ? "–" : `${v > 0 ? "+" : v < 0 ? "−" : ""}${Math.abs(v).toFixed(1)}`);
 
 /* ------------------------------------------------------- equipos --------- */

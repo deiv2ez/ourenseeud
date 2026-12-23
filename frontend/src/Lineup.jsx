@@ -393,7 +393,7 @@ export default function Lineup({ t, token: tokenProp }) {
                       <span className="mr-1.5 inline-block w-5 text-center text-xs font-bold text-neutral-400">{p.dorsal ?? "–"}</span>
                       {p.display || p.name}
                     </span>
-                    <span className="text-[10px] uppercase text-neutral-400">{p.pos}</span>
+                    <span className="text-[10px] uppercase text-neutral-500">{p.pos === "GK" ? "POR" : p.pos}</span>
                   </button>
                 ))}
                 {bench.length === 0 && <p className="text-xs text-neutral-400">{search ? "Sen resultados." : "Todos no campo."}</p>}

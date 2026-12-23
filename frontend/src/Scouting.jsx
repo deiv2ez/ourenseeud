@@ -66,8 +66,8 @@ function Row({ ctx, p, detail, right }) {
         <Crest team={equipo(p.team)} size={22} />
         <span className="min-w-0 flex-1">
           <span className="block truncate text-sm font-semibold leading-tight" style={p.udo ? { color: RED } : undefined}>{p.name}
-            <span className="ml-1.5 text-[10px] font-bold text-neutral-400">{x.pos[p.pos]}</span></span>
-          <span className="block truncate text-[11px] text-neutral-500">{detail ?? forteTxt(p, x, L)}</span>
+            <span className="ml-1.5 text-[10px] font-bold text-neutral-500">{tipoTxt(p, x, L)}</span></span>
+          <span className="block text-[11px] leading-snug text-neutral-500 sm:truncate">{detail ?? forteTxt(p, x, L)}</span>
         </span>
         {right != null && <span className="shrink-0 text-right text-xs tabular-nums text-neutral-600">{right}</span>}
         <Badge p={p} />
@@ -87,6 +87,8 @@ function List({ title, items, ctx, detail, right, first = 5, empty, sub }) {
     </div>
   );
 }
+/* tipo deducido (Central, Pivote…) ou, se non hai, o posto */
+const tipoTxt = (p, x, L) => (p.perfil ? S.PERFIS[p.perfil].n[L === "es" ? 1 : 0] : x.pos[p.pos]);
 const forteTxt = (p, x, L, n = 2) => {
   const fs = p.fortesOrd.slice(0, n);
   return fs.length ? fs.map((k) => S.FORTES[k].n[L === "es" ? 1 : 0]).join(" · ") : x.noForte;
@@ -102,7 +104,7 @@ function Tip({ p, lines, ctx }) {
     <>
       <div className="mb-1.5 flex items-center gap-2">
         <Crest team={equipo(p.team)} size={20} />
-        <span className="min-w-0 flex-1 font-bold leading-tight">{p.name}<span className="block text-[10px] font-medium text-neutral-500">{x.pos[p.pos]} · {p.min} {x.min} ({p.pctMin.toFixed(0)}%)</span></span>
+        <span className="min-w-0 flex-1 font-bold leading-tight">{p.name}<span className="block text-[10px] font-medium text-neutral-500">{tipoTxt(p, x, ctx.L)} · {p.min} {x.min} ({p.pctMin.toFixed(0)}%)</span></span>
         <Badge p={p} />
       </div>
       {lines.map(([k, v]) => <div key={k} className="flex justify-between gap-2 py-0.5"><span className="text-neutral-500">{k}</span><b className="tabular-nums">{v}</b></div>)}
@@ -138,7 +140,7 @@ function PlayerChart({ ctx, ps, fx, fy, fxFmt, fyFmt, pri, lines, ...rest }) {
 const Two = ({ children }) => <div className="mt-5 grid gap-x-8 gap-y-5 border-t border-neutral-100 pt-4 md:grid-cols-2">{children}</div>;
 
 /* ------------------------------------------------------------ filtros ----- */
-const FILTRO0 = { pos: "all", team: "", minPct: 20, extra: [], fav: false };
+const FILTRO0 = { pos: "all", team: "", perfil: "", minPct: 20, extra: [], fav: false };
 const GRUPOS = {
   xeral: ["nota", "media", "achega", "pctMin", "min", "graves"],
   ataque: ["gol", "xg", "difG", "gaEsp", "tir", "reO", "reT", "rePct"],
@@ -164,7 +166,7 @@ function Filters({ ctx, f, setF, count }) {
   return (
     <section className="mb-4 rounded-lg border border-neutral-200 bg-white p-3">
       <div className="flex flex-wrap items-center gap-2">
-        <Seg cheo value={f.pos} onChange={(pos) => set({ pos })} options={[["all", x.all], ...Object.entries(x.pos)]} />
+        <Seg cheo value={f.pos} onChange={(pos) => set({ pos, perfil: S.PERFIS[f.perfil]?.pos === pos ? f.perfil : "" })} options={[["all", x.all], ...Object.entries(x.pos)]} />
         <select aria-label={x.teams} value={f.team} onChange={(e) => set({ team: e.target.value })} className={`${SELECT} flex-1 sm:flex-none`}>
           <option value="">{x.every}</option>
           {EQUIPOS.map((k) => <option key={k} value={k}>{T[k].n}</option>)}
@@ -177,6 +179,10 @@ function Filters({ ctx, f, setF, count }) {
       </button>
       <div className={aberto ? "" : "hidden sm:block"}>
       <div className="mt-2.5 flex flex-wrap items-center gap-2 text-xs">
+        <select aria-label={x.anyProfile} title={x.profileHelp} value={f.perfil} onChange={(e) => set({ perfil: e.target.value, pos: S.PERFIS[e.target.value]?.pos ?? f.pos })} className={SELECT}>
+          <option value="">{x.anyProfile}</option>
+          {["D", "M", "F"].map((q) => <optgroup key={q} label={x.pos[q]}>{Object.entries(S.PERFIS).filter(([, c]) => c.pos === q).map(([id, c]) => <option key={id} value={id}>{c.n[L === "es" ? 1 : 0]}</option>)}</optgroup>)}
+        </select>
         <button onClick={() => setHl(!hl)} aria-pressed={hl} className="tap rounded-md border px-3 py-1.5 font-semibold"
           style={hl ? { borderColor: RED, color: RED } : { borderColor: "#e5e5e5", color: "#737373" }}>{hl ? "● " : "○ "}{x.hl}</button>
         <button onClick={() => set({ fav: !f.fav })} aria-pressed={f.fav} disabled={!favs.length && !f.fav}
@@ -194,7 +200,7 @@ function Filters({ ctx, f, setF, count }) {
           </button>
         ))}
         {!novo && <button onClick={() => setNovo({ id: "nota", op: ">=", v: suxire("nota") })} className="tap rounded-full border border-dashed border-neutral-400 px-3 py-1 font-semibold text-neutral-600">＋ {x.addF}</button>}
-        <select aria-label={x.profiles} value="" onChange={(e) => { const r = RAPIDAS[e.target.value]; setF({ ...FILTRO0, pos: r.pos, minPct: r.minPct, extra: r.extra.map(([id, op, v, q]) => ({ id, op, v, p90: !!q })) }); }}
+        <select aria-label={x.profiles} value="" onChange={(e) => { const r = RAPIDAS[e.target.value]; setF({ ...FILTRO0, pos: r.pos, perfil: r.perfil || "", minPct: r.minPct, extra: r.extra.map(([id, op, v, q]) => ({ id, op, v, p90: !!q })) }); }}
           className="rounded-full border border-neutral-200 bg-white px-2 py-1 text-xs text-neutral-600">
           <option value="" disabled>{x.profiles}</option>
           {Object.keys(RAPIDAS).map((k) => <option key={k} value={k}>{x.quick[k]}</option>)}
@@ -221,21 +227,21 @@ function Filters({ ctx, f, setF, count }) {
 }
 
 /* ------------------------------------------------------ talento oculto ----- */
-const DOM_MIN = [0, 102], DOM_PC = [0, 104], pctTxt = (v) => `${v}%`;
+const DOM_MIN = [0, 102], DOM_PC = [0, 112], pctTxt = (v) => `${v}%`;
 function Talento({ ctx, ps, pos }) {
   const { x } = ctx;
-  const [by, setBy] = useState("impacto");
+  const [by, setBy] = useState("propio");
   const campo = useMemo(() => ps.filter((p) => p.pos !== "G"), [ps]);
   const ops = useMemo(() => S.oportunidades(campo, by), [campo, by]);
   const rank = useMemo(() => new Map(ops.map((p, i) => [p.id, ops.length - i])), [ops]);
   const fx = useMemo(() => (p) => p.pctMin, []), fy = useMemo(() => (p) => p.pc[by], [by]), pri = useMemo(() => (p) => rank.get(p.id), [rank]);
-  const zone = useMemo(() => ({ x: [0, S.OCULTO.minutos], y: [S.OCULTO.percentil, 104], label: x.talZone }), [x]);
+  const zone = useMemo(() => ({ x: [0, S.OCULTO.minutos], y: [S.OCULTO.percentil, 112], label: x.talZone }), [x]);
   if (pos === "G") return <Card title={x.talT}><p className="py-8 text-center text-sm text-neutral-500">{x.talGK}</p></Card>;
   return (
     <Card title={x.talT} sub={x.talS}>
       <div className="mb-3"><Seg value={by} onChange={setBy} options={Object.entries(x.talBy)} /></div>
       <PlayerChart ctx={ctx} ps={campo} fx={fx} fy={fy} pri={pri} zone={zone} xDom={DOM_MIN} yDom={DOM_PC} xLabel={x.talX} yLabel={x.talY} fxFmt={pctTxt} fyFmt={pctTxt}
-        lines={(p) => [[x.talBy.impacto, `${p.impacto > 0 ? "+" : ""}${num(2)(p.impacto)}`], [x.talBy.media, p.media.toFixed(1)], [x.talY, `${p.pc[by].toFixed(0)}%`]]} />
+        lines={(p) => [[x.talBy.propio, signed2(p.propio)], [x.talBy.impacto, signed2(p.impacto)], [x.talBy.media, p.media.toFixed(1)], [x.talY, `${p.pc[by].toFixed(0)}%`]]} />
       <Note>{x.talNote[by]}</Note>
       <div className="mt-5 border-t border-neutral-100 pt-4">
         <List title={`${x.talList} (${ops.length})`} items={ops} ctx={ctx} first={8} empty={x.talNone}
@@ -453,10 +459,10 @@ function Versus({ ctx, a, b }) {
       <div className="mb-2 mt-1 flex flex-wrap gap-x-4 text-xs">
         {[[a, ca], [b, cb]].map(([p, c]) => <span key={p.id} className="inline-flex items-center gap-1.5 font-semibold"><i className="h-2.5 w-2.5 rounded-full" style={{ backgroundColor: c }} />{p.name}</span>)}
       </div>
-      {Object.keys(a.fortes).map((k) => {
+      {S.VERSUS.filter((k) => k in a.fortes).map((k) => {
         const va = a.fortes[k], vb = b.fortes[k];
         return (
-          <div key={k} className="grid grid-cols-[7.5rem_1fr_3.6rem] items-center gap-2 py-1 text-xs">
+          <div key={k} className="grid grid-cols-[9rem_1fr_3.6rem] items-center gap-2 py-1 text-xs">
             <span className="text-neutral-600">{S.FORTES[k].n[L === "es" ? 1 : 0]}</span>
             <span className="relative mx-1.5 h-3">
               <span className="absolute inset-x-0 top-1/2 h-px bg-neutral-200" />
@@ -520,7 +526,7 @@ function Buscador({ ctx, ps, f }) {
                       className="hidden shrink-0 px-1 text-base leading-none sm:block" style={{ color: favs.includes(p.id) ? "#c99700" : "#d4d4d4" }}>★</button>
                     <Crest team={equipo(p.team)} size={20} />
                     <button className="min-w-0 text-left">
-                      <span className="block truncate font-semibold leading-tight" style={p.udo ? { color: RED } : undefined}>{p.name} <span className="text-[10px] font-bold text-neutral-400">{x.pos[p.pos]}</span></span>
+                      <span className="block truncate font-semibold leading-tight" style={p.udo ? { color: RED } : undefined}>{p.name} <span className="text-[10px] font-bold text-neutral-500">{tipoTxt(p, x, L)}</span></span>
                       <span className="block truncate text-[10px] text-neutral-500">{forteTxt(p, x, L, 1)}</span>
                     </button>
                   </span>
@@ -551,6 +557,7 @@ const TeamName = ({ e }) => (
   <span className="flex min-w-0 items-center gap-2"><Crest team={equipo(e.slug)} size={20} />
     <span className="truncate font-semibold" style={e.udo ? { color: RED } : undefined}>{T[e.slug]?.n || e.name}</span></span>
 );
+const signed2 = (v) => `${v > 0 ? "+" : ""}${num(2)(v)}`;
 const NM = { d1: num(1), d2: num(2), pct: (v) => `${v.toFixed(0)}%` };
 
 function EqGoles({ ctx, ts }) {
