@@ -130,7 +130,52 @@ def _cached_sim(data_hash: str, n_sims: int) -> str:
     data = load()
     model = _fit_model(data)
     res = model.simulate(data["played"], data["remaining"], n_sims=n_sims)
-    return json.dumps(res)
+    return json.dumps({"teams": res, "thresholds": model._thresholds})
+
+
+# Estatísticas oficiais (xG) en memoria: úsanas a clasificación, as fichas e a táboa merecida.
+_stats_cache: dict = {}
+
+
+def _load_stats() -> list[dict]:
+    import time
+    from . import odds_store
+    if not _stats_cache or time.time() - _stats_cache["t"] > 600:
+        rows = odds_store.load_stats()
+        if not rows:
+            return []            # sen datos ou fallo puntual: non se garda
+        _stats_cache.update(t=time.time(), rows=rows)
+    return _stats_cache["rows"]
+
+
+def _opts(data: dict, model: SeasonModel) -> dict:
+    """{(local, visitante): (oPts local, oPts visitante)}, o mesmo en toda a app."""
+    from . import merecidos
+    return merecidos.por_partido(data["played"], _load_stats(), model)
+
+
+def _atrasado(m: dict, data: dict) -> bool:
+    """Partido pendente dunha xornada que xa pasou: aprazado, marcado no panel ou non."""
+    return bool(m.get("postponed")) or m["jornada"] < max((p["jornada"] for p in data["played"]), default=0)
+
+
+def _proximos(data: dict, team: str) -> list[dict]:
+    """Pendentes dun equipo por orde: primeiro os do calendario; os aprazados, sen data fiable, ao final."""
+    return sorted((m for m in data["remaining"] if team in (m["home"], m["away"])),
+                  key=lambda m: (_atrasado(m, data), m["jornada"]))
+
+
+def _previa(m: dict, model: SeasonModel) -> dict:
+    """Un partido pendente coa súa predición (mesmo formato en Xornada, simulador e UD Ourense)."""
+    p = model.match_probs(m["home"], m["away"], odds=m.get("odds"))
+    return {
+        "jornada": m["jornada"], "date": m.get("date"),
+        "home": m["home"], "home_slug": SLUG_BY_NAME[m["home"]],
+        "away": m["away"], "away_slug": SLUG_BY_NAME[m["away"]],
+        "likely_score": p["likely_score"], "likely_1x2": p["likely_1x2"], "top_scores": p["top_scores"],
+        "oGoals_home": p["oGoals_home"], "oGoals_away": p["oGoals_away"],
+        "p_home": round(p["home_win"] * 100), "p_draw": round(p["draw"] * 100), "p_away": round(p["away_win"] * 100),
+    }
 
 
 def _standings(data: dict) -> list[dict]:
@@ -230,12 +275,12 @@ def get_standings():
     data = load()
     table = _standings(data)
     model = _fit_model(data)
-    opts = model._expected_points_played(
-        data["played"], {t: i for i, t in enumerate(NAMES)}, len(NAMES)
-    )
-    idx = {t: i for i, t in enumerate(NAMES)}
+    from . import merecidos
+    opts = merecidos.totais(_opts(data, model))
     for r in table:
-        r["oPts"] = round(float(opts[idx[r["team"]]]), 1)
+        r["oPts"] = round(opts.get(r["team"], 0.0), 1)
+        # por debaixo disto, a diferenza cos puntos é a sorte normal
+        r["ruido"] = round(merecidos.RUIDO_POR_PARTIDO * r["pld"] ** 0.5, 1)
         r["elo"] = round(model.strength[r["team"]].elo)
     return table
 
@@ -243,26 +288,27 @@ def get_standings():
 @app.get("/api/probs")
 def get_probs(n_sims: int = Query(10000, ge=1000, le=50000)):
     data = load()
-    res = json.loads(_cached_sim(_data_hash(data), n_sims))
+    res = json.loads(_cached_sim(_data_hash(data), n_sims))["teams"]
     # adjuntamos slug para que el frontend pinte escudos
     return [{"team": t, "slug": SLUG_BY_NAME[t], **v} for t, v in res.items()]
 
 
 @app.get("/api/merited")
-def merited_table(n_sims: int = Query(10000, ge=1000, le=50000)):
+def merited_table():
     """
     Idea 4 — Táboa MERECIDA: clasificación ordenada por oPts (puntos merecidos
-    polo modelo) en vez dos puntos reais. Amosa a posición real e a merecida,
+    polas ocasións de cada partido) en vez dos puntos reais. Amosa a posición real e a merecida,
     e canto sobe/baixa cada equipo se contase o merecido.
     """
     data = load()
-    res = json.loads(_cached_sim(_data_hash(data), n_sims))
+    from . import merecidos
+    opts = merecidos.totais(_opts(data, _fit_model(data)))
     table = _standings(data)
     real_pos = {r["team"]: i + 1 for i, r in enumerate(table)}
     real_pts = {r["team"]: r["pts"] for r in table}
     rows = [{"team": t, "slug": SLUG_BY_NAME[t],
-             "pts": real_pts[t], "oPts": v["oPts"],
-             "realPos": real_pos[t]} for t, v in res.items()]
+             "pts": real_pts[t], "oPts": round(opts.get(t, 0.0), 1),
+             "realPos": real_pos[t]} for t in NAMES]
     rows.sort(key=lambda r: -r["oPts"])
     for i, r in enumerate(rows):
         r["meritedPos"] = i + 1
@@ -280,10 +326,8 @@ def objectives(team: str = "UD Ourense", n_sims: int = Query(10000, ge=1000, le=
     if team not in NAMES:
         raise HTTPException(404, f"Equipo desconocido: {team}")
     data = load()
-    # aseguramos simulación feita (enche self._thresholds) e collémolos
-    model = _fit_model(data)
-    sim = model.simulate(data["played"], data["remaining"], n_sims=n_sims)
-    sim_thr = getattr(model, "_thresholds", {"champion": 0, "playoff": 0, "safety": 0})
+    res = json.loads(_cached_sim(_data_hash(data), n_sims))
+    sim_thr = res["thresholds"]
     # Limiares REAIS históricos (media 5 tempadas 1ª RFEF, fonte BDFutbol):
     #   campión 73, playoff (5º) 60, permanencia (15º) 45.
     # Ancorámonos a eles porque a simulación soa subestima (asume equipos máis
@@ -303,31 +347,19 @@ def objectives(team: str = "UD Ourense", n_sims: int = Query(10000, ge=1000, le=
     remaining_games = 38 - played
     def need(target):
         n = max(0, target - cur)
-        return {"threshold": target, "need": n,
-                "reachable": n <= remaining_games * 3}
+        return {"threshold": target, "need": n, "reachable": n <= remaining_games * 3,
+                "ppg": round(n / remaining_games, 2) if remaining_games else None}
 
-    # estatísticas do modelo (Monte Carlo): probabilidade de cada obxectivo e posición
-    # media proxectada. Reutiliza a simulación que xa corre a app.
-    model_stats = None
-    try:
-        sim = model.simulate(data.get("played", []), data.get("remaining", []), n_sims=n_sims)
-        if team in sim:
-            s = sim[team]
-            model_stats = {
-                "p_champion": s.get("pChamp", 0),
-                "p_playoff": s.get("pPO", 0),
-                "p_safety": round(100 - s.get("pRel", 0), 1),   # prob. de NON descender
-                "proj_pos": s.get("avgPos"),
-                "pos_best": s.get("posBest"),
-                "pos_worst": s.get("posWorst"),
-                "oPts": s.get("oPts"),
-            }
-    except Exception:
-        model_stats = None
+    v = res["teams"][team]
+    model_stats = {
+        "p_champion": v["pChamp"], "p_playoff": v["pPO"], "p_safety": round(100 - v["pRel"], 1),
+        "proj_pos": v["avgPos"], "pos_best": v["posBest"], "pos_worst": v["posWorst"],
+    }
 
     return {
         "team": team, "slug": SLUG_BY_NAME[team],
         "current_pts": cur, "played": played, "remaining": remaining_games,
+        "current_ppg": round(cur / played, 2) if played else None,
         "champion": need(thr["champion"]),
         "playoff": need(thr["playoff"]),
         "safety": need(thr["safety"]),
@@ -340,33 +372,14 @@ def next_match(team: str = "UD Ourense", blend: float = Query(0.5, ge=0, le=1)):
     if team not in NAMES:
         raise HTTPException(404, f"Equipo desconocido: {team}")
     data = load()
-    upcoming = [m for m in sorted(data["remaining"], key=lambda x: x["jornada"])
-                if team in (m["home"], m["away"])]
+    upcoming = _proximos(data, team)
     if not upcoming:
         return {"team": team, "next": None}
     m = upcoming[0]
     model = _fit_model(data)
-    # MESMO cálculo que a sección Xornada (/api/matchday): match_probs coas cuotas
-    # do partido. Así a previa da UD Ourense e a de Xornada son IDÉNTICAS.
-    odds = m.get("odds")
-    p = model.match_probs(m["home"], m["away"], odds=odds)
-    return {
-        "team": team,
-        "next": {
-            "jornada": m["jornada"],
-            "home": m["home"], "home_slug": SLUG_BY_NAME[m["home"]],
-            "away": m["away"], "away_slug": SLUG_BY_NAME[m["away"]],
-            "odds": odds,
-            # mesmos campos que matchday, para que o frontend os use igual
-            "likely_score": p["likely_score"],
-            "likely_1x2": p["likely_1x2"],
-            "oGoals_home": p["oGoals_home"], "oGoals_away": p["oGoals_away"],
-            "p_home": round(p["home_win"] * 100),
-            "p_draw": round(p["draw"] * 100),
-            "p_away": round(p["away_win"] * 100),
-            "expected": p,   # compat: mantense o obxecto completo por se acaso
-        },
-    }
+    # MESMO cálculo que a sección Xornada: a previa da UD Ourense e a de Xornada son idénticas
+    return {"team": team, "next": {**_previa(m, model), "odds": m.get("odds"),
+                                   "expected": model.match_probs(m["home"], m["away"], odds=m.get("odds"))}}
 
 
 # --------------------------------------------------- simulador interactivo ---
@@ -404,10 +417,10 @@ def simulate_whatif(req: SimRequest):
             remaining.append(m)
 
     model = SeasonModel(NAMES).fit(data["played"])  # fuerzas con datos reales
-    res = model.simulate(played, remaining, n_sims=req.n_sims)
+    res = model.simulate(played, remaining, n_sims=max(500, min(req.n_sims, 10000)))
     probs = [{"team": t, "slug": SLUG_BY_NAME[t], **v} for t, v in res.items()]
 
-    # tabla proyectada incluyendo los resultados hipotéticos ya fijados
+    # tabla proyectada incluyendo los resultados hipotéticos ya fijados (con el desempate oficial)
     table = _standings({"played": played})
     return {"table": table, "probs": probs}
 
@@ -441,76 +454,73 @@ def current_matchday():
     Serve tanto para o simulador como para a sección 'Xornada' de previas.
     """
     data = load()
-    if not data["remaining"]:
-        return {"jornada": None, "matches": []}
-    j = min(m["jornada"] for m in data["remaining"])
+    js = sorted({m["jornada"] for m in data["remaining"] if not _atrasado(m, data)})
     model = _fit_model(data)
-    matches = []
-    for m in data["remaining"]:
-        if m["jornada"] != j:
-            continue
-        p = model.match_probs(m["home"], m["away"], odds=m.get("odds"))
-        matches.append({
-            "home": m["home"], "home_slug": SLUG_BY_NAME[m["home"]],
-            "away": m["away"], "away_slug": SLUG_BY_NAME[m["away"]],
-            "date": m.get("date"),
-            # predición do modelo
-            "likely_score": p["likely_score"],
-            "likely_1x2": p["likely_1x2"],           # resultado máis probable (1/X/2) — logit
-            "oGoals_home": p["oGoals_home"],
-            "oGoals_away": p["oGoals_away"],
-            "p_home": round(p["home_win"] * 100),         # 1
-            "p_draw": round(p["draw"] * 100),             # X
-            "p_away": round(p["away_win"] * 100),         # 2
-        })
-    return {"jornada": j, "matches": matches}
+    j = js[0] if js else None
+    return {"jornada": j,
+            "matches": [_previa(m, model) for m in data["remaining"] if m["jornada"] == j and not _atrasado(m, data)],
+            "aprazados": [_previa(m, model) for m in data["remaining"] if _atrasado(m, data)]}
 
 
 @app.get("/api/matchdays")
 def next_matchdays(count: int = Query(3, ge=1, le=5)):
     """
-    Devolve as próximas `count` xornadas pendentes (para o simulador multi-xornada).
-    Cada xornada cos seus partidos e predicións (mesmo formato que /api/matchday).
+    As próximas `count` xornadas (para o simulador), co mesmo formato que /api/matchday. Os
+    aprazados de xornadas pasadas van xuntos ao final, con jornada = null.
     """
     data = load()
-    if not data["remaining"]:
-        return {"jornadas": []}
     model = _fit_model(data)
-    js = sorted({m["jornada"] for m in data["remaining"]})[:count]
-    out = []
-    for j in js:
-        matches = []
-        for m in data["remaining"]:
-            if m["jornada"] != j:
-                continue
-            p = model.match_probs(m["home"], m["away"], odds=m.get("odds"))
-            matches.append({
-                "home": m["home"], "home_slug": SLUG_BY_NAME[m["home"]],
-                "away": m["away"], "away_slug": SLUG_BY_NAME[m["away"]],
-                "date": m.get("date"),
-                "likely_score": p["likely_score"],
-                "likely_1x2": p["likely_1x2"],
-                "oGoals_home": p["oGoals_home"], "oGoals_away": p["oGoals_away"],
-                "p_home": round(p["home_win"] * 100),
-                "p_draw": round(p["draw"] * 100),
-                "p_away": round(p["away_win"] * 100),
-            })
-        out.append({"jornada": j, "matches": matches})
-    return {"jornadas": out}
+    js = sorted({m["jornada"] for m in data["remaining"] if not _atrasado(m, data)})[:count]
+    out = [{"jornada": j, "matches": [_previa(m, model) for m in data["remaining"]
+                                      if m["jornada"] == j and not _atrasado(m, data)]} for j in js]
+    tarde = [_previa(m, model) for m in data["remaining"] if _atrasado(m, data)]
+    return {"jornadas": out + ([{"jornada": None, "matches": tarde}] if tarde else [])}
+
+
+@lru_cache(maxsize=2)
+def _balance(played_json: str) -> str:
+    """Cada partido, previsto só co que se sabía antes da súa xornada (sen cuotas)."""
+    played = json.loads(played_json)
+    por_x: dict = {}
+    for x in sorted({m["jornada"] for m in played}):
+        if x < 2:
+            continue            # a X1 non ten partidos previos
+        antes = [m for m in played if m["jornada"] < x]
+        model = SeasonModel(NAMES).fit(antes)
+        for m in (m for m in played if m["jornada"] == x):
+            v = _previa({**m, "odds": None}, model)
+            hg, ag = int(m["hg"]), int(m["ag"])
+            real = "1" if hg > ag else "2" if hg < ag else "X"
+            por_x.setdefault(x, []).append({**{k: v[k] for k in ("home", "home_slug", "away", "away_slug", "likely_score", "likely_1x2")},
+                                            "hg": hg, "ag": ag, "signo": v["likely_1x2"] == real,
+                                            "exacto": v["likely_score"] == [hg, ag]})
+    return json.dumps([{"jornada": x, "matches": ms} for x, ms in por_x.items()])
+
+
+@app.get("/api/model-record")
+def model_record():
+    """Balance das previas: a última xornada partido a partido e o total da tempada."""
+    data = load()
+    xs = json.loads(_balance(json.dumps([{k: m[k] for k in ("jornada", "home", "away", "hg", "ag")}
+                                         for m in sorted(data["played"], key=lambda m: m["jornada"])])))
+    todos = [m for x in xs for m in x["matches"]]
+    return {"last": xs[-1] if xs else None,
+            "total": {"n": len(todos), "signo": sum(m["signo"] for m in todos), "exacto": sum(m["exacto"] for m in todos),
+                      "locais": sum(m["hg"] > m["ag"] for m in todos)}}
 
 
 @app.get("/api/team/{slug}/evolution")
 def team_evolution(slug: str):
     """
     Evolución jornada a jornada de la UD Ourense (o cualquier equipo): puntos
-    reales acumulados vs oPts acumulados (puntos esperados del modelo). El desfase
+    reales acumulados vs oPts acumulados (merecidos por las ocasiones). El desfase
     entre ambas líneas es la historia de 'merecido vs conseguido' (estilo Torvik).
     """
     name = next((n for n, s in SLUG_BY_NAME.items() if s == slug), None)
     if not name:
         raise HTTPException(404, f"Slug desconocido: {slug}")
     data = load()
-    model = _fit_model(data)
+    opts = _opts(data, _fit_model(data))
 
     played = sorted(data["played"], key=lambda x: x["jornada"])
     pts_cum, opts_cum, points = 0.0, 0.0, []
@@ -520,8 +530,7 @@ def team_evolution(slug: str):
         is_home = m["home"] == name
         gf, ga = (m["hg"], m["ag"]) if is_home else (m["ag"], m["hg"])
         pts_cum += 3 if gf > ga else 1 if gf == ga else 0
-        p = model.match_probs(m["home"], m["away"], odds=m.get("odds"))
-        opts_cum += (3 * p["home_win"] + p["draw"]) if is_home else (3 * p["away_win"] + p["draw"])
+        opts_cum += opts[(m["home"], m["away"])][0 if is_home else 1]
         points.append({
             "jornada": m["jornada"],
             "pts": round(pts_cum, 1),
@@ -548,36 +557,17 @@ def team_profile(slug: str):
     row = next(r for r in table if r["team"] == name)
     model = _fit_model(data)
 
-    # oPts (puntos merecidos) acumulados na tempada
-    opts = 0.0
-    for m in sorted(data["played"], key=lambda x: x["jornada"]):
-        if name not in (m["home"], m["away"]):
-            continue
-        p = model.match_probs(m["home"], m["away"], odds=m.get("odds"))
-        is_home = m["home"] == name
-        opts += (3 * p["home_win"] + p["draw"]) if is_home else (3 * p["away_win"] + p["draw"])
+    from . import merecidos
+    opts = merecidos.totais(_opts(data, model)).get(name, 0.0)
 
-    # próximo partido con predición
-    upcoming = [m for m in sorted(data["remaining"], key=lambda x: x["jornada"])
-                if name in (m["home"], m["away"])]
+    # próximo partido con predición, dende o PUNTO DE VISTA do equipo da ficha (vitoria/empate/derrota)
+    upcoming = _proximos(data, name)
     next_match = None
     if upcoming:
-        nm = upcoming[0]
-        p = model.match_probs(nm["home"], nm["away"], odds=nm.get("odds"))
-        is_home = nm["home"] == name
-        next_match = {
-            "jornada": nm["jornada"], "home": nm["home"], "away": nm["away"],
-            "home_slug": SLUG_BY_NAME[nm["home"]], "away_slug": SLUG_BY_NAME[nm["away"]],
-            "date": nm.get("date"), "is_home": is_home,
-            "likely_score": p["likely_score"],
-            "likely_1x2": p["likely_1x2"],
-            "oGoals_home": p["oGoals_home"], "oGoals_away": p["oGoals_away"],
-            # PERSPECTIVA DO EQUIPO da ficha: vitoria / empate / derrota (o usuario
-            # quere ver o punto de vista de cada equipo, mesmo indo de visitante).
-            "p_win": round((p["home_win"] if is_home else p["away_win"]) * 100),
-            "p_draw": round(p["draw"] * 100),
-            "p_loss": round((p["away_win"] if is_home else p["home_win"]) * 100),
-        }
+        v = _previa(upcoming[0], model)
+        is_home = v["home"] == name
+        next_match = {**v, "is_home": is_home, "p_win": v["p_home"] if is_home else v["p_away"],
+                      "p_loss": v["p_away"] if is_home else v["p_home"]}
 
     # calendario: xogados (con resultado) + pendentes
     fixtures = []
@@ -599,7 +589,7 @@ def team_profile(slug: str):
         rival = m["away"] if is_home else m["home"]
         fixtures.append({
             "jornada": m["jornada"], "rival": rival, "rival_slug": SLUG_BY_NAME[rival],
-            "is_home": is_home, "played": False, "date": m.get("date"),
+            "is_home": is_home, "played": False, "date": m.get("date"), "late": _atrasado(m, data),
         })
 
     # --- capa de análise xG (descriptiva, non toca o motor) -----------------
@@ -609,7 +599,7 @@ def team_profile(slug: str):
         "team": name, "slug": slug, "pos": pos[name],
         "pld": row["pld"], "w": row["w"], "d": row["d"], "l": row["l"],
         "gf": row["gf"], "ga": row["ga"], "gd": row["gd"], "pts": row["pts"],
-        "oPts": round(opts, 1), "form": row["form"],
+        "oPts": round(opts, 1), "ruido": round(merecidos.RUIDO_POR_PARTIDO * row["pld"] ** 0.5, 1), "form": row["form"],
         "elo": round(model.strength[name].elo),
         "style": model.team_style(data["played"]).get(name),
         "style_note": data.get("style_notes", {}).get(slug),  # nota cualitativa editable (admin)
@@ -627,14 +617,15 @@ def _team_xg_cache_clear():
     """Limpa as cachés de análise xG e de Scouting (ao entrar novos datos)."""
     _xg_cache.clear()
     _scouting_cache.clear()
+    _stats_cache.clear()
 
 def _team_xg_block(name: str, data: dict, slug: str) -> dict | None:
     """
     Constrúe o bloque de análise xG dun equipo: números agregados + texto (Gemini
     ou fallback por umbrais). Cacheado. Devolve None se non hai estatísticas.
     """
-    from . import odds_store, xg_analysis, gemini
-    stats_rows = odds_store.load_stats()
+    from . import xg_analysis, gemini
+    stats_rows = _load_stats()
     if not stats_rows:
         return None
     agg = xg_analysis.team_xg_stats(name, stats_rows, data["played"])
@@ -650,6 +641,7 @@ def _team_xg_block(name: str, data: dict, slug: str) -> dict | None:
         "stats": agg,
         "analysis": text,                                   # texto rico (Gemini) ou None
         "insights": xg_analysis.fallback_insights(name, agg, lang="gl"),  # etiquetas sempre
+        "insights_es": xg_analysis.fallback_insights(name, agg, lang="es"),
     }
 
 
@@ -660,8 +652,7 @@ def head_to_head(slug: str):
     if not name:
         raise HTTPException(404, f"Slug desconocido: {slug}")
     data = load()
-    upcoming = [m for m in sorted(data["remaining"], key=lambda x: x["jornada"])
-                if name in (m["home"], m["away"])]
+    upcoming = _proximos(data, name)
     if not upcoming:
         return {"team": name, "rival": None}
     m = upcoming[0]
@@ -1581,8 +1572,7 @@ def report_next(team: str = "UD Ourense"):
     data_all = load()
     if team not in NAMES:
         raise HTTPException(404, "Equipo descoñecido")
-    upcoming = [m for m in sorted(data_all["remaining"], key=lambda x: x["jornada"])
-                if team in (m["home"], m["away"])]
+    upcoming = _proximos(data_all, team)
     if not upcoming:
         raise HTTPException(404, "Non hai próximo partido")
     m = upcoming[0]
@@ -1592,7 +1582,7 @@ def report_next(team: str = "UD Ourense"):
     p = model.match_probs(m["home"], m["away"], odds=m.get("odds"))
 
     # xG agregado (se hai estatísticas)
-    stats_rows = odds_store.load_stats()
+    stats_rows = _load_stats()
     udo_xg = xg_analysis.team_xg_stats(team, stats_rows, data_all["played"]) or {}
     rival_xg = xg_analysis.team_xg_stats(rival, stats_rows, data_all["played"]) or {}
 
@@ -1661,22 +1651,24 @@ def report_next(team: str = "UD Ourense"):
         d = s.get("def_diff", 0)
         return "Sólida" if d >= 2 else "Permisiva" if d <= -2 else "Correcta"
 
+    # textos: cada frase sae dun dato comparado cos 20 equipos (ver report_copy.py)
     from . import report_copy as rc
-    seed = m["jornada"]   # mesmo partido → mesmo informe; xornadas distintas varían
+    sc = scouting()
+    liga = rc.Liga(sc, data_all["played"]) if sc["players"] else None
+    lam_nos, lam_eles = (p["oGoals_home"], p["oGoals_away"]) if is_home else (p["oGoals_away"], p["oGoals_home"])
+    keys_for, keys_against, advice = rc.claves(liga, rival, m["jornada"])
+    lead, behind = rc.escenarios(liga, rival, lam_nos, lam_eles)
 
-    # análise do rival: Gemini (datos reais, sen inventar) ou fallback ao repertorio
     rival_block = {
         "gf": rival_s.get("gf", "—"), "ga": rival_s.get("ga", "—"),
         "xgf": rival_xg.get("xgf", "—"), "xga": rival_xg.get("xga", "—"),
-        "form_label": "".join(rival_s.get("form", [])[-4:]) or "—",
+        "form_label": " ".join({"W": "V", "D": "E", "L": "D"}[f] for f in rival_s.get("form", [])[-4:]) or "—",
     }
     udo_block = {
         "gf": udo_s.get("gf", "—"), "ga": udo_s.get("ga", "—"),
         "xgf": udo_xg.get("xgf", "—"),
         "finish_label": lbl_finish(udo_xg), "defense_label": lbl_def(udo_xg),
     }
-    keys_for = _report_keys_for(rival_xg, rival_s, seed)
-    venue_analysis = rc.venue_analysis(is_home, seed)
     context_news = None
     analysis_page = None   # secciones estruturadas que pega o admin (móstranse tal cual)
 
@@ -1696,19 +1688,8 @@ def report_next(team: str = "UD Ourense"):
             # compat: se era texto plano antigo, gárdao como bloque único
             analysis_sections = {"herida": analysis_raw}
 
-    # texto do análise como CONTEXTO para Gemini (coherencia), sen volcalo na 1ª páxina
-    analysis_context = ""
-    if isinstance(analysis_sections, dict):
-        analysis_context = "\n".join(str(v) for v in analysis_sections.values() if v)
-
     try:
         from . import gemini
-        gm = gemini.report_matchup(m["home"], m["away"], is_home,
-                                   rival_block, udo_block, pw, round(p["draw"]*100), pl,
-                                   lang="gl", extra_context=analysis_context or None)
-        if gm:
-            keys_for = [gm["key_for"]] + keys_for[:2]
-            venue_analysis = gm["venue_analysis"]
         context_news = gemini.context_from_news(rival_name, is_home, lang="gl")
     except Exception:
         pass
@@ -1724,19 +1705,18 @@ def report_next(team: str = "UD Ourense"):
         "expected_score": p["likely_score"],
         "og_home": p["oGoals_home"], "og_away": p["oGoals_away"],
         "og_home_label": m["home"], "og_away_label": m["away"],
-        "favor_text": rc.favor_text(pw, pl, seed),
-        "venue_text": rc.venue_text(is_home, seed),
+        "lead": rc.entrada(liga, rival, is_home, pw, round(p["draw"] * 100), pl),
         "rival": rival_block,
         "udo": udo_block,
         "players": players,
         "keys_for": keys_for,
-        "keys_against": rc.keys_against(seed),
-        "venue_analysis": venue_analysis,
+        "keys_against": keys_against,
+        "venue_analysis": rc.como_sera(liga, rival, p["oGoals_home"], p["oGoals_away"]),
         "context_news": context_news,
         "analysis_page": analysis_page,
-        "scenario_lead": rc.scenario_lead(seed),
-        "scenario_behind": rc.scenario_behind(seed),
-        "advice": rc.advice(seed),
+        "scenario_lead": lead,
+        "scenario_behind": behind,
+        "advice": advice,
     }
 
     logo = Path(__file__).resolve().parent.parent.parent / "frontend" / "public" / "escudos" / "logo.png"
@@ -1750,18 +1730,6 @@ def report_next(team: str = "UD Ourense"):
     fname = f"informe-j{m['jornada']}-{_slugify(m['home'])}-{_slugify(m['away'])}.pdf"
     return Response(content=pdf, media_type="application/pdf",
                     headers={"Content-Disposition": f'attachment; filename="{fname}"'})
-
-
-def _report_keys_for(rival_xg: dict, rival_s: dict, seed: int = 0) -> list[str]:
-    """Xera as claves ofensivas segundo as debilidades do rival (datos + variantes)."""
-    from . import report_copy as rc
-    keys = []
-    if rival_xg.get("def_diff", 0) <= -1.5 or (rival_s.get("ga") or 0) >= 2:
-        keys.append(rc._pick(rc.KEY_RIVAL_CONCEDE, seed))
-    if rival_xg.get("xga", 0) and rival_xg.get("xga", 0) >= 1.5:
-        keys.append(rc._pick(rc.KEY_RIVAL_XGA, seed))
-    keys.append(rc._pick(rc.KEY_FINISH, seed))
-    return keys[:3]
 
 
 # =========================== ONCE INICIAL (aliñacións) =======================

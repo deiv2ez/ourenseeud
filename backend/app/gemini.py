@@ -56,65 +56,6 @@ def analyze_team(team_name: str, s: dict, lang: str = "gl") -> str | None:
         return None   # calquera fallo → fallback por umbrais
 
 
-def report_matchup(home: str, away: str, is_home: bool,
-                   rival: dict, udo: dict, pw: int, pd: int, pl: int,
-                   lang: str = "gl", extra_context: str | None = None) -> dict | None:
-    """
-    Xera texto para o INFORME a partir dos DATOS REAIS (sen inventar): unha clave
-    ofensiva e unha análise casa/fóra, coherentes co estilo dominador da UD Ourense.
-    Se se pasa extra_context (o análise táctico do admin), úsase como CONTEXTO para que
-    as frases sexan coherentes con el, pero SEN copiar o seu texto.
-    Devolve {"key_for": ..., "venue_analysis": ...} ou None se non hai clave / falla.
-    """
-    if not enabled():
-        return None
-    idioma = "galego" if lang == "gl" else "castelán"
-    rival_name = away if is_home else home
-    lugar = "na casa (O Couto)" if is_home else "a domicilio"
-    ctx_block = ""
-    if extra_context:
-        ctx_block = (
-            f"\nCONTEXTO TÁCTICO (só para dar COHERENCIA; NON copies o seu texto literal, "
-            f"nin cites datos concretos del, só que as túas frases non o contradigan):\n"
-            f"\"\"\"\n{extra_context[:2000]}\n\"\"\"\n"
-        )
-    prompt = (
-        f"Es o analista da UD Ourense (adestrador Juan Carballo). O estilo do equipo é: "
-        f"VALENTE, dominador do balón, presión alta tras perda, transicións verticais polas "
-        f"bandas, bloque defensivo sólido. Xoga ASÍ tanto en casa como fóra (NON xoga á contra). "
-        f"Próximo partido: UD Ourense {'vs ' + rival_name if is_home else 'a domicilio contra ' + rival_name} ({lugar}). "
-        f"Escribe TODO en GALEGO correcto (galego normativo, nin unha palabra en castelán), "
-        f"ton informativo e sobrio, SEN markdown, SEN inventar datos. "
-        f"Usa SÓ estes datos reais:\n"
-        f"- Probabilidades do modelo: vitoria {pw}%, empate {pd}%, derrota {pl}%.\n"
-        f"- Rival '{rival_name}': goles a favor {rival.get('gf','—')}, en contra {rival.get('ga','—')}, "
-        f"xG xerado {rival.get('xgf','—')}, xG concedido {rival.get('xga','—')}, forma {rival.get('form_label','—')}.\n"
-        f"- UD Ourense: goles a favor {udo.get('gf','—')}, en contra {udo.get('ga','—')}, xG xerado {udo.get('xgf','—')}.\n"
-        f"{ctx_block}"
-        f"Devolve EXACTAMENTE dúas liñas, sen etiquetas:\n"
-        f"Liña 1 (máx 30 palabras): unha clave ofensiva concreta para facerlle dano ao rival, "
-        f"coherente co estilo dominador (nada de 'xogar á contra').\n"
-        f"Liña 2 (máx 45 palabras): breve análise de como afrontar o partido {lugar}, "
-        f"mantendo a identidade dominadora."
-    )
-    try:
-        with httpx.Client(timeout=20) as client:
-            r = client.post(
-                URL,
-                headers={"x-goog-api-key": GEMINI_API_KEY, "Content-Type": "application/json"},
-                json={"contents": [{"parts": [{"text": prompt}]}]},
-            )
-            r.raise_for_status()
-            data = r.json()
-        text = data["candidates"][0]["content"]["parts"][0]["text"].strip()
-        lines = [l.strip() for l in text.split("\n") if l.strip()]
-        if len(lines) >= 2:
-            return {"key_for": lines[0], "venue_analysis": lines[1]}
-        return None
-    except Exception:
-        return None
-
-
 def context_from_news(rival_name: str, is_home: bool, lang: str = "gl") -> str | None:
     """
     Usa Gemini con BUSCA WEB (Google Search grounding) para dar contexto de DINÁMICA

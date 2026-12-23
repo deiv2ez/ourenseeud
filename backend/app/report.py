@@ -40,11 +40,11 @@ def _styles():
     add("rTitle", fontName="Helvetica-Bold", fontSize=16, textColor=INK, leading=18, spaceAfter=1)
     add("rSub", fontName="Helvetica", fontSize=8.5, textColor=MUTE, leading=11)
     add("rSec", fontName="Helvetica-Bold", fontSize=8, textColor=INK, leading=11,
-        spaceBefore=9, spaceAfter=4, tracking=1.2)
-    add("rBody", fontName="Helvetica", fontSize=9, textColor=BODY, leading=13.5, alignment=TA_JUSTIFY)
+        spaceBefore=6, spaceAfter=3, tracking=1.2)
+    add("rBody", fontName="Helvetica", fontSize=9, textColor=BODY, leading=12.8, alignment=TA_JUSTIFY)
     add("rLead", fontName="Helvetica", fontSize=9.5, textColor=BODY, leading=14, alignment=TA_LEFT)
     add("rSmall", fontName="Helvetica", fontSize=7, textColor=MUTE, leading=9)
-    add("rTip", fontName="Helvetica", fontSize=9, textColor=BODY, leading=13.5, leftIndent=10)
+    add("rTip", fontName="Helvetica", fontSize=9, textColor=BODY, leading=12.8, leftIndent=10)
     add("rMetricN", fontName="Helvetica-Bold", fontSize=21, textColor=INK, leading=22)
     add("rMetricL", fontName="Helvetica", fontSize=5.8, textColor=MUTE, leading=7.5, tracking=0.5)
     add("rKVk", fontName="Helvetica", fontSize=8.5, textColor=MUTE, leading=12)
@@ -124,7 +124,7 @@ def _kv_block(title, rows, ss):
     t = Table(body, colWidths=[(CONTENT_W / 2 - 6 * mm) * 0.60, (CONTENT_W / 2 - 6 * mm) * 0.40])
     t.setStyle(TableStyle([
         ("LINEBELOW", (0, 0), (-1, -2), 0.4, HAIR),
-        ("TOPPADDING", (0, 0), (-1, -1), 3.5), ("BOTTOMPADDING", (0, 0), (-1, -1), 3.5),
+        ("TOPPADDING", (0, 0), (-1, -1), 2.5), ("BOTTOMPADDING", (0, 0), (-1, -1), 2.5),
         ("LEFTPADDING", (0, 0), (-1, -1), 0), ("RIGHTPADDING", (0, 0), (-1, -1), 0),
         ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
     ]))
@@ -137,7 +137,7 @@ def build_report(data: dict, logo_path: str | None = None) -> bytes:
     buf = BytesIO()
     doc = SimpleDocTemplate(buf, pagesize=A4,
                             leftMargin=18 * mm, rightMargin=18 * mm,
-                            topMargin=14 * mm, bottomMargin=12 * mm,
+                            topMargin=11 * mm, bottomMargin=9 * mm,
                             title=f"Informe {data['home']} vs {data['away']}")
     S = []
     S.append(_header(data, ss, logo_path))
@@ -149,15 +149,13 @@ def build_report(data: dict, logo_path: str | None = None) -> bytes:
         (f"{data['p_win']}%", "Vitoria", C_WIN),
         (f"{data['p_draw']}%", "Empate", C_DRAW),
         (f"{data['p_loss']}%", "Derrota", C_LOSS),
-        (f"{data['expected_score'][0]}–{data['expected_score'][1]}", "Marcador esperado"),
+        (f"{data['expected_score'][0]}–{data['expected_score'][1]}", "Marcador previsto"),
         (f"{data['og_home']}", data.get("og_home_label", "oGoals")),
         (f"{data['og_away']}", data.get("og_away_label", "oGoals")),
     ], ss))
     S.append(Spacer(1, 6))
 
-    lead = (f"{data['favor_text']} O contexto do encontro {data['venue_place']} "
-            f"{data['venue_text']}")
-    S.append(Paragraph(lead, ss["rLead"]))
+    S.append(Paragraph(data["lead"], ss["rLead"]))
     S.append(Spacer(1, 5))
     S.append(_rule(HAIR, 0.5, sa=6))
 
@@ -185,7 +183,7 @@ def build_report(data: dict, logo_path: str | None = None) -> bytes:
                               ("RIGHTPADDING", (1, 0), (1, 0), 0),
                               ("LINEBEFORE", (1, 0), (1, 0), 0.5, HAIR)]))
     S.append(cols)
-    S.append(Spacer(1, 7))
+    S.append(Spacer(1, 4))
 
     # ---- Estado dos xogadores: táboa SEN bordes, só cabeceira con liña ----
     S.append(_sec("Estado dos nosos xogadores", ss))
@@ -196,7 +194,7 @@ def build_report(data: dict, logo_path: str | None = None) -> bytes:
         for p in data["players"][:6]:
             rows.append([
                 Paragraph(p["name"], ss["rKVk"]),
-                Paragraph(p["pos"], ss["rKVk"]),
+                Paragraph({"GK": "POR"}.get(p["pos"], p["pos"]), ss["rKVk"]),
                 Paragraph(f"<b>{p['oRating']}</b>", ParagraphStyle("r", parent=ss["rKVk"], textColor=INK)),
                 Paragraph(p.get("form_txt", "—"), ss["rSmall"]),
             ])
@@ -204,7 +202,7 @@ def build_report(data: dict, logo_path: str | None = None) -> bytes:
         pt.setStyle(TableStyle([
             ("LINEBELOW", (0, 0), (-1, 0), 0.8, INK),
             ("LINEBELOW", (0, 1), (-1, -2), 0.4, HAIR),
-            ("TOPPADDING", (0, 0), (-1, -1), 4), ("BOTTOMPADDING", (0, 0), (-1, -1), 4),
+            ("TOPPADDING", (0, 0), (-1, -1), 2.6), ("BOTTOMPADDING", (0, 0), (-1, -1), 2.6),
             ("LEFTPADDING", (0, 0), (-1, -1), 0), ("RIGHTPADDING", (0, 0), (-1, -1), 0),
             ("ALIGN", (1, 0), (2, -1), "LEFT"), ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
         ]))
@@ -222,16 +220,17 @@ def build_report(data: dict, logo_path: str | None = None) -> bytes:
             els.append(Spacer(1, 3))
         return els
 
-    colA = bullets("Que funciona", data["keys_for"])
-    colB = bullets("Que evitar", data["keys_against"])
-    kk = Table([[colA, colB]], colWidths=[CONTENT_W / 2, CONTENT_W / 2])
-    kk.setStyle(TableStyle([("VALIGN", (0, 0), (-1, -1), "TOP"),
-                            ("LEFTPADDING", (0, 0), (0, 0), 0),
-                            ("RIGHTPADDING", (0, 0), (0, 0), 12),
-                            ("LEFTPADDING", (1, 0), (1, 0), 12),
-                            ("RIGHTPADDING", (1, 0), (1, 0), 0)]))
-    S.append(kk)
-    S.append(Spacer(1, 6))
+    if data["keys_for"]:          # sen datos dabondo (inicio de tempada), non hai claves
+        colA = bullets("Por onde facerlle dano", data["keys_for"])
+        colB = bullets("De que ter coidado", data["keys_against"])
+        kk = Table([[colA, colB]], colWidths=[CONTENT_W / 2, CONTENT_W / 2])
+        kk.setStyle(TableStyle([("VALIGN", (0, 0), (-1, -1), "TOP"),
+                                ("LEFTPADDING", (0, 0), (0, 0), 0),
+                                ("RIGHTPADDING", (0, 0), (0, 0), 12),
+                                ("LEFTPADDING", (1, 0), (1, 0), 12),
+                                ("RIGHTPADDING", (1, 0), (1, 0), 0)]))
+        S.append(kk)
+        S.append(Spacer(1, 3))
     S.append(_rule(HAIR, 0.5, sa=6))
 
     # ---- Contexto de dinámica recente (noticias, só se hai) ----
@@ -241,7 +240,7 @@ def build_report(data: dict, logo_path: str | None = None) -> bytes:
         S.append(_rule(HAIR, 0.5, sa=6))
 
     # ---- Escenarios ----
-    S.append(_sec("Como cambia segundo o escenario", ss))
+    S.append(_sec("Como pode ser o partido", ss))
     S.append(Paragraph(data["venue_analysis"], ss["rBody"]))
     S.append(Spacer(1, 5))
     scen = Table([
@@ -250,7 +249,7 @@ def build_report(data: dict, logo_path: str | None = None) -> bytes:
     ], colWidths=[CONTENT_W * 0.24, CONTENT_W * 0.76])
     scen.setStyle(TableStyle([
         ("LINEBELOW", (0, 0), (-1, 0), 0.4, HAIR),
-        ("TOPPADDING", (0, 0), (-1, -1), 6), ("BOTTOMPADDING", (0, 0), (-1, -1), 6),
+        ("TOPPADDING", (0, 0), (-1, -1), 4), ("BOTTOMPADDING", (0, 0), (-1, -1), 4),
         ("LEFTPADDING", (0, 0), (-1, -1), 0), ("RIGHTPADDING", (0, 0), (0, 0), 10),
         ("VALIGN", (0, 0), (-1, -1), "TOP"),
     ]))
@@ -258,12 +257,13 @@ def build_report(data: dict, logo_path: str | None = None) -> bytes:
     S.append(Spacer(1, 6))
 
     # ---- Consellos ----
-    S.append(_sec("Consellos", ss))
+    if data["advice"]:
+        S.append(_sec("Consellos", ss))
     for i, tip in enumerate(data["advice"], 1):
         S.append(Paragraph(f"<font color='#C8102E'><b>{i:02d}</b></font>&nbsp;&nbsp;{tip}", ss["rTip"]))
-        S.append(Spacer(1, 4))
+        S.append(Spacer(1, 2.5))
 
-    S.append(Spacer(1, 7))
+    S.append(Spacer(1, 4))
     S.append(_rule(HAIR, 0.5, sa=4))
     S.append(Paragraph("Xerado automaticamente a partir de datos reais de rendemento, xG e "
                        "probabilidades · Ourense é UD", ss["rSmall"]))
