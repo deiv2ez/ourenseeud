@@ -29,6 +29,7 @@ export const api = {
 
 // Centro de Mando
 api.matchday = () => get("/api/matchday");
+api.modelRecord = () => get("/api/model-record");
 api.matchdays = (count = 3) => get(`/api/matchdays?count=${count}`);
 api.evolution = (slug) => get(`/api/team/${slug}/evolution`);
 api.headToHead = (slug) => get(`/api/team/${slug}/vs`);

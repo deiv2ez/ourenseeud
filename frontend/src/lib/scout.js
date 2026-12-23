@@ -104,26 +104,111 @@ export const mediana = (xs) => {
 
 /* Taxa por 90' achegada á mediana do posto se hai poucos minutos (K = 300'). */
 const K_TAXA = 300;
-/* Cada punto forte resume unha ou dúas medidas; en cada posto só se miran as que lle tocan. */
 const taxa = (f) => ({ f });
 const cota = (ok, tot, k) => ({ ok, tot, k });
-const duelos = cota((p) => p.duG, (p) => suma(p, "duG", "duP"), 30);
+const terra = (p) => p.duG - p.aeG, terraT = (p) => suma(p, "duG", "duP") - suma(p, "aeG", "aeP");
+/* Puntos fortes. En cada posto só se miran os que lle tocan; fam: dos da mesma familia só se
+   amosa un, para non dicir o mesmo dúas veces. A orde desempata (primeiro, o que máis pesa). */
 export const FORTES = {
-  remate: { n: ["Chega ao gol", "Llega al gol"], pos: "DMF", de: [taxa((p) => p.xg)] },
-  creacion: { n: ["Crea ocasións", "Crea ocasiones"], pos: "DMF", de: [taxa((p) => p.xa), taxa((p) => p.kp)] },
-  regate: { n: ["Regate", "Regate"], pos: "DMF", de: [taxa((p) => p.reO)] },
-  roubo: { n: ["Recupera balóns", "Recupera balones"], pos: "DMF", de: [taxa((p) => suma(p, "rec", "int")), taxa((p) => p.enO)] },
-  duelos: { n: ["Gaña duelos", "Gana duelos"], pos: "DMF", de: [duelos, taxa((p) => p.duG)] },
-  aereo: { n: ["Xogo aéreo", "Juego aéreo"], pos: "DMF", de: [cota((p) => p.aeG, (p) => suma(p, "aeG", "aeP"), 20), taxa((p) => p.aeG)] },
-  area: { n: ["Defende a área", "Defiende el área"], pos: "DM", de: [taxa((p) => suma(p, "des", "blo"))] },
-  pase: { n: ["Pase seguro", "Pase seguro"], pos: "DMF", de: [cota((p) => p.pOk, (p) => p.pTo, 60), taxa((p) => p.pTo)] },
-  conducion: { n: ["Conduce o balón", "Conduce el balón"], pos: "DMF", de: [taxa((p) => p.con)] },
-  centro: { n: ["Centros", "Centros"], pos: "DMF", de: [taxa((p) => p.ceO)] },
-  evitados: { n: ["Evita goles", "Evita goles"], pos: "G", de: [taxa((p) => p.gpr)] },
-  saidas: { n: ["Domina a área", "Domina el área"], pos: "G", de: [taxa((p) => suma(p, "sal", "aeG", "lib"))] },
-  pe: { n: ["Xogo de pé", "Juego de pie"], pos: "G", de: [cota((p) => p.pOk, (p) => p.pTo, 60), taxa((p) => p.pTo)] },
+  remate: { n: ["Chega ao gol", "Llega al gol"], pos: "DMF", fam: "gol", de: [taxa((p) => p.xg)] },
+  claras: { n: ["Crea ocasións claras", "Crea ocasiones claras"], pos: "DMF", fam: "crea", de: [taxa((p) => p.xa)] },
+  ultimo: { n: ["Último pase", "Último pase"], pos: "DMF", fam: "crea", de: [taxa((p) => p.kp)] },
+  regate: { n: ["Desborda no regate", "Desborda en el regate"], pos: "DMF", fam: "regate", de: [taxa((p) => p.reO)] },
+  aereo: { n: ["Domina por arriba", "Domina por arriba"], pos: "DMF", fam: "aereo", de: [cota((p) => p.aeG, (p) => suma(p, "aeG", "aeP"), 20), taxa((p) => p.aeG)] },
+  corta: { n: ["Corta xogadas", "Corta jugadas"], pos: "DMF", fam: "roubo", de: [taxa((p) => p.int)] },
+  duelos: { n: ["Forte no corpo a corpo", "Fuerte en el cuerpo a cuerpo"], pos: "DMF", fam: "duelo", de: [cota(terra, terraT, 30), taxa(terra)] },
+  recupera: { n: ["Recupera balóns", "Recupera balones"], pos: "DMF", fam: "roubo", de: [taxa((p) => p.rec)] },
+  tiro: { n: ["Remata moito", "Remata mucho"], pos: "DMF", fam: "gol", de: [taxa((p) => p.tir)] },
+  centro: { n: ["Bo centrador", "Buen centrador"], pos: "DMF", fam: "centro", de: [taxa((p) => p.ceO)] },
+  conducion: { n: ["Conduce o balón", "Conduce el balón"], pos: "DMF", fam: "regate", de: [taxa((p) => p.con)] },
+  circula: { n: ["Manexa o xogo", "Maneja el juego"], pos: "DMF", fam: "pase", de: [taxa((p) => p.pTo)] },
+  pase: { n: ["Pase seguro", "Pase seguro"], pos: "DMF", fam: "pase", de: [cota((p) => p.pOk, (p) => p.pTo, 60)] },
+  longo: { n: ["Xogo en longo", "Juego en largo"], pos: "DM", fam: "pase", de: [taxa((p) => p.lbT)] },
+  area: { n: ["Despexa o perigo", "Despeja el peligro"], pos: "DM", fam: "area", de: [taxa((p) => p.des)] },
+  bloqueo: { n: ["Bloquea remates", "Bloquea remates"], pos: "DM", fam: "area", de: [taxa((p) => p.blo)] },
+  avanza: { n: ["Xoga en campo rival", "Juega en campo rival"], pos: "DMF", fam: "avanza", de: [cota((p) => p.prT, (p) => suma(p, "prT", "poT"), 40)] },
+  entrada: { n: ["Bo á entrada", "Bueno en la entrada"], pos: "DMF", fam: "duelo", de: [taxa((p) => p.enO)] },
+  faltas: { n: ["Provoca faltas", "Provoca faltas"], pos: "DMF", fam: "faltas", de: [taxa((p) => p.faR)] },
+  coida: { n: ["Non perde balóns", "No pierde balones"], pos: "DMF", fam: "coida", de: [cota((p) => p.pTo + p.reT - suma(p, "dis", "mal"), (p) => p.pTo + p.reT, 60)] },
+  limpo: { n: ["Defende sen faltas", "Defiende sin faltas"], pos: "DM", fam: "limpo", de: [taxa((p) => -p.fal)] },
+  evitados: { n: ["Evita goles", "Evita goles"], pos: "G", fam: "por", de: [taxa((p) => p.gpr)] },
+  saidas: { n: ["Domina a área", "Domina el área"], pos: "G", fam: "area", de: [taxa((p) => suma(p, "sal", "aeG", "lib"))] },
+  pe: { n: ["Xogo de pé", "Juego de pie"], pos: "G", fam: "pe", de: [cota((p) => p.pOk, (p) => p.pTo, 60), taxa((p) => p.pTo)] },
+  traballo: { n: ["Moitas paradas", "Muchas paradas"], pos: "G", fam: "por2", de: [taxa((p) => p.par)] },
 };
+/* aspectos da comparación entre dous xogadores (os demais repiten información) */
+export const VERSUS = ["remate", "claras", "ultimo", "regate", "conducion", "centro", "circula", "pase", "avanza", "duelos", "aereo", "corta", "recupera", "area", "evitados", "traballo", "saidas", "pe"];
+
+/* Tipo de xogador, deducido de como xoga (Sofascore só dá catro postos). [sobe, baixa].
+   Central/lateral coincide no 95 % dos casos entre dúas metades da tempada; os tipos de medio e
+   dianteiro, no 60 % (por azar, 21-27 %): son orientativos. */
+export const PERFIS = {
+  central: { n: ["Central", "Central"], pos: "D", mais: ["des", "aeT", "lb"], menos: ["cen", "reg", "opp"] },
+  lateral: { n: ["Lateral", "Lateral"], pos: "D", mais: ["cen", "reg", "opp"], menos: ["des", "aeT"] },
+  pivote: { n: ["Pivote", "Pivote"], pos: "M", mais: ["recu", "des", "pas"], menos: ["opp", "tir", "cen"] },
+  organizador: { n: ["Organizador", "Organizador"], pos: "M", mais: ["pas", "pct", "kp"], menos: ["cen", "aeT"] },
+  chegador: { n: ["Chegador", "Llegador"], pos: "M", mais: ["tir", "xg", "opp"], menos: ["pas", "cen"] },
+  loitador: { n: ["Loitador", "Luchador"], pos: "M", mais: ["duT", "aeT", "ent"], menos: ["pct", "kp"] },
+  bandaM: { n: ["Banda", "Banda"], pos: "M", mais: ["cen", "reg", "opp"], menos: ["des", "pas"] },
+  bandaF: { n: ["Extremo", "Extremo"], pos: "F", mais: ["cen", "reg", "con"], menos: ["aeT", "xg"] },
+  rematador: { n: ["Rematador", "Rematador"], pos: "F", mais: ["xg", "tir"], menos: ["cen", "pas"] },
+  referencia: { n: ["Referencia", "Referencia"], pos: "F", mais: ["aeT", "duP"], menos: ["cen", "reg"] },
+  apoio: { n: ["Asociativo", "Asociativo"], pos: "F", mais: ["pas", "kp", "pct"], menos: ["aeT", "tir"] },
+};
+const m90 = (f) => (p, med) => ((f(p) + ((med ?? 0) * K_TAXA) / 90) / (p.min + (med == null ? 0 : K_TAXA))) * 90;
+const MEDIDAS = {
+  des: m90((p) => p.des), aeT: m90((p) => p.aeG + p.aeP), cen: m90((p) => p.ceT), reg: m90((p) => p.reT), pas: m90((p) => p.pTo),
+  recu: m90((p) => p.rec + p.int), tir: m90((p) => p.tir), xg: m90((p) => p.xg), kp: m90((p) => p.kp), con: m90((p) => p.con), ent: m90((p) => p.enO),
+  duT: m90((p) => p.duG + p.duP - p.aeG - p.aeP), lb: (p) => (p.lbT + 6) / (p.pTo + 40), opp: (p) => (p.prT + 20) / (p.prT + p.poT + 40),
+  pct: (p) => (p.pOk + 30) / (p.pTo + 40), duP: (p) => (p.duG + 15) / (p.duG + p.duP + 30),
+};
+function perfis(todos, ref, pos) {
+  if (ref.length < 8) return;
+  const z = {};
+  for (const [k, f] of Object.entries(MEDIDAS)) {
+    const med = f.length > 1 ? mediana(ref.map((p) => f(p))) : null, g = (p) => (med == null ? f(p) : f(p, med));
+    const v = ref.map(g), m = v.reduce((a, b) => a + b, 0) / v.length, sd = Math.sqrt(v.reduce((a, b) => a + (b - m) ** 2, 0) / v.length) || 1;
+    z[k] = (p) => (g(p) - m) / sd;
+  }
+  const puntos = Object.entries(PERFIS).filter(([, c]) => c.pos === pos).map(([id, c]) => {
+    const g = (p) => c.mais.reduce((a, k) => a + z[k](p), 0) - c.menos.reduce((a, k) => a + z[k](p), 0);
+    const v = ref.map(g), sd = Math.sqrt(v.reduce((a, b) => a + b * b, 0) / v.length) || 1;
+    return [id, (p) => g(p) / sd];
+  });
+  for (const p of todos) p.perfil = puntos.map(([id, g]) => [id, g(p)]).sort((a, b) => b[1] - a[1])[0]?.[0] ?? null;
+}
 export const UMBRAL_FORTE = 75;
+
+function puntosFortes(todos, ref, pos) {
+  const pctl = (f) => { const r = ref.map(f); return (p) => posto(r, f(p)); };
+  for (const [id, c] of Object.entries(FORTES)) {
+    if (!c.pos.includes(pos)) continue;
+    const partes = c.de.map((d1) => {
+      if (d1.f) {
+        const med = mediana(ref.map((p) => (d1.f(p) / p.min) * 90)) || 0;
+        return pctl((p) => ((d1.f(p) + (med * K_TAXA) / 90) / (p.min + K_TAXA)) * 90);
+      }
+      const tot = ref.reduce((a, p) => a + d1.tot(p), 0), base = tot ? ref.reduce((a, p) => a + d1.ok(p), 0) / tot : 0;
+      return pctl((p) => (d1.ok(p) + base * d1.k) / (d1.tot(p) + d1.k));
+    });
+    const xunto = (p) => partes.reduce((a, g) => a + g(p), 0) / partes.length;
+    const final = partes.length > 1 ? pctl(xunto) : xunto;
+    for (const p of todos) p.fortes[id] = final(p);
+  }
+}
+
+const K_IMPACTO = 800;      // minutos de proba, igual ca no backend (scouting.py)
+/* Impacto propio: sen o bloque "equipo con el no campo" e restando o que suman por 90' os seus
+   compañeiros. Sen isto, 20 de 26 talentos ocultos saían dos cinco primeiros. */
+function sobreCompas(players) {
+  const eq = {}, ind = (p) => p.valor - p.equipo;
+  for (const p of players) if (p.pos !== "G") { const e = (eq[p.team] ??= { v: 0, m: 0 }); e.v += ind(p); e.m += p.min; }
+  for (const p of players) {
+    const e = eq[p.team], fora = p.pos === "G" ? 0 : 1;
+    const resto = e ? (e.v - fora * ind(p)) / Math.max(1, e.m - fora * p.min) : 0;
+    p.propio = ((ind(p) - resto * p.min) / (p.min + K_IMPACTO)) * 90;
+  }
+}
 
 /** Resposta de /api/scouting → {players, teams, jornada} cos percentís xa calculados. */
 export function preparar(d) {
@@ -136,30 +221,23 @@ export function preparar(d) {
     p.fortes = {};
     return p;
   });
+  sobreCompas(players);
   for (const pos of "GDMF") {
     const todos = players.filter((p) => p.pos === pos);
     const ref = todos.filter((p) => p.min >= HABITUAL);
     const pctl = (f) => { const r = ref.map(f); return (p) => posto(r, f(p)); };
-    const pImp = pctl((p) => p.impacto), pMed = pctl((p) => p.media ?? 0), pNota = pctl((p) => p.nota ?? 0);
-    for (const p of todos) p.pc = { impacto: pImp(p), media: pMed(p), nota: pNota(p) };
-    for (const [id, c] of Object.entries(FORTES)) {
-      if (!c.pos.includes(pos)) continue;
-      const partes = c.de.map((d1) => {
-        if (d1.f) {
-          const med = mediana(ref.map((p) => (d1.f(p) / p.min) * 90)) || 0;
-          return pctl((p) => ((d1.f(p) + (med * K_TAXA) / 90) / (p.min + K_TAXA)) * 90);
-        }
-        const tot = ref.reduce((a, p) => a + d1.tot(p), 0), base = tot ? ref.reduce((a, p) => a + d1.ok(p), 0) / tot : 0;
-        return pctl((p) => (d1.ok(p) + base * d1.k) / (d1.tot(p) + d1.k));
-      });
-      const xunto = (p) => partes.reduce((a, g) => a + g(p), 0) / partes.length;
-      const final = partes.length > 1 ? pctl(xunto) : xunto;
-      for (const p of todos) p.fortes[id] = final(p);
-    }
+    perfis(todos, ref, pos);
+    const pImp = pctl((p) => p.impacto), pMed = pctl((p) => p.media ?? 0), pNota = pctl((p) => p.nota ?? 0), pPro = pctl((p) => p.propio);
+    for (const p of todos) p.pc = { propio: pPro(p), impacto: pImp(p), media: pMed(p), nota: pNota(p) };
+    // un central compárase con centrais e un lateral con laterais; o resto, co seu posto
+    const tipos = pos === "D" && ref.length >= 40 ? ["central", "lateral"].map((t) => (p) => p.perfil === t) : [() => true];
+    for (const eTipo of tipos) puntosFortes(todos.filter(eTipo), ref.filter(eTipo), pos);
     for (const p of todos) {
       // de mellor a peor; se hai case empate (tramos de 5), antes o que máis pesa no xogo (orde do catálogo)
       p.fortesOrd = Object.keys(p.fortes).filter((id) => p.fortes[id] >= UMBRAL_FORTE)
         .sort((a, b) => Math.round(p.fortes[b] / 5) - Math.round(p.fortes[a] / 5));
+      const vistas = new Set();
+      p.fortesOrd = p.fortesOrd.filter((id) => !vistas.has(FORTES[id].fam) && vistas.add(FORTES[id].fam));
     }
   }
   return { players, teams: equipos(d.teams), jornada: d.jornada };
@@ -174,6 +252,7 @@ export function filtrar(players, f) {
   return players.filter((p) =>
     (f.pos === "all" || p.pos === f.pos) &&
     (!f.team || p.team === f.team) &&
+    (!f.perfil || p.perfil === f.perfil) &&
     p.pctMin >= f.minPct &&
     (!f.seguidos || f.seguidos.includes(p.id)) &&
     f.extra.every((e) => {
@@ -183,7 +262,7 @@ export function filtrar(players, f) {
 }
 
 /** Xogan menos da metade dos minutos e renden como o 25 % mellor do seu posto. Sen porteiros. */
-export const oportunidades = (ps, por = "impacto") => ps
+export const oportunidades = (ps, por = "propio") => ps
   .filter((p) => p.pos !== "G" && p.pctMin < OCULTO.minutos && p.min >= 90 && p.pc[por] >= OCULTO.percentil)
   .sort((a, b) => b.pc[por] - a.pc[por]);
 
