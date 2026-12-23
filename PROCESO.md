@@ -430,3 +430,48 @@ As pezas comúns (`Crest`, `ratingColor`…) pasaron de App.jsx a `ui.jsx`.
 como MED. Non hai idade, contrato nin pé bo. Os seguidos (★) gárdanse só no navegador de cada un.
 
 Probas: `cd backend && python -m pytest tests -q` (30) · `cd frontend && npm test` (9).
+
+## ✅ REVISIÓN XERAL + TALENTO OCULTO XUSTO (23/12)
+
+**Modelo e servidor**
+- *Marcador previsto*: antes, todo entre 0,9 e 1,9 goles daba "1" e case todo saía 1-1. Agora: primeiro o signo
+  (empate se local e visitante están a menos de 10 puntos) e, entre os marcadores case igual de probables (≥80 % do
+  mellor), o máis parecido aos goles esperados. 169 partidos, só con datos previos a cada xornada: exacto 14,8 %
+  (antes 13,0), signo 42,6 % (antes 29,6). Con cuotas, a rexilla axústase a elas: marcador, signo e barras nunca se
+  contradín. Substitúe ao logit de Elo, que acertaba igual (42,9 % fronte a 43,7 % do favorito) e podía contradicir as barras.
+- *oPts* (`merecidos.py`): saía das forzas do modelo e era un espello comprimido dos puntos (correlación da diferenza
+  cos puntos, −0,96). Agora sae do xG de cada partido e anticipa mellor os puntos seguintes (0,40 fronte a 0,13).
+  Lugo pasa de −10,2 a −6,3; UDO, de +7,1 a +5,0. En gris, diferenzas de ata 0,77·√partidos (o normal no grupo).
+- *Simulación* con matrices: mesmo resultado (±1 punto) e ~15× máis rápida. Obxectivos xa non simula dúas veces.
+- *Aprazados*: un partido atrasado xa non tapa a xornada seguinte (Xornada só amosaba o Zamora–Barakaldo).
+- *Currículum*: reparte os mesmos puntos que hai na táboa (antes case todos saían gañando polo extra de fóra).
+- *Informe PDF*: as claves do rival comparaban totais de tempada con limiares por partido, e un signo estaba ao
+  revés: saían sempre as mesmas. Textos novos (ver abaixo) e volve caber nunha páxina.
+- Novo `/api/model-record`: que se previu e que pasou, última xornada e total.
+
+**Pantallas**: desempate oficial na clasificación (a web reordenaba por diferenza de goles); no simulador, a vitoria
+visitante sumáballe a diferenza de goles ao perdedor; simulador coas opcións da UDO en directo; comparador con xG;
+Xornada con data, marcadores máis probables e balance; sen datos de recheo; todo traducido; táboas lexibles en móbil.
+
+**Scouting**
+- *Talento oculto*: 20 de 26 eran dos cinco primeiros, cando os suplentes con eses minutos repártense por toda a táboa
+  (posto medio 9,8). Agora quítase o bloque "equipo con el no campo" e réstase o que suman os compañeiros: 18
+  nomes, 8 do top 5, e a relación entre impacto e posto do equipo pasa de −0,54 a 0,02. Na outra metade renden mellor ca o
+  resto de suplentes no 85 % das particións (co impacto total, 99 %: parte do nivel do equipo é calidade real).
+- *Tipo de xogador* deducido: central/lateral coincide no 95 % entre metades; medios e dianteiros, 60 % (azar 21-27 %).
+- 25 puntos fortes en vez de 13, sen repetir familia; os defensas compáranse con centrais ou con laterais.
+
+**xG no motor: probado e DESCARTADO por agora (23/12).** Regra fixada antes de mirar: entra só se mellora en
+walk-forward elixindo os axustes co pasado de cada xornada.
+- Walk-forward aniñado, X6–X17 (119 partidos): log-loss 1,0888 fronte a 1,0838 do actual (−0,5 %), RPS −0,7 %,
+  acerto 42,0 % fronte a 43,7 %. Non pasa. Desde a X10 (79 partidos) mellora un 0,4 %, sen ser concluínte.
+- Con axustes fixos 70 % xG / shrink 25: +0,6 %, pero eses números elixíronse mirando estes mesmos partidos.
+- Validación cruzada por xornadas (60×3): si mellora, 1,3 %, en todas as repeticións. Usa xornadas futuras.
+- **Candidato conxelado** para xulgar só con partidos novos, da X18 en diante: 70 % xG + 30 % goles, shrink 25, resto
+  igual. Se nuns 100 partidos novos mellora o log-loss, entra. Non reaxustar mentres.
+
+**Textos do informe PDF** (`report_copy.py`, reescrito): fóra o repertorio de "dominio e presión alta", que os datos
+desmenten (a UDO é a que menos presiona e a que menos balón ten). Cada frase sae dun dato comparado cos 20 equipos:
+puntos febles do rival (só se está entre os 7 peores nesa medida), ameazas, como pode ser o partido, e que pasa se
+marca primeiro cada un (calculado co ritmo de goles previsto). Os consellos saen deses mesmos feitos, e non se
+recomenda algo que a UDO faga igual de mal. Gemini xa non escribe claves: inventaba o mesmo estilo.
